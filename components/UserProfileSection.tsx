@@ -8,6 +8,8 @@ import {
 import {
   auth,
   subscribeToAuth,
+  attemptAutoLogin,
+  isAutoLoginBlocked,
   loginWithEmail,
   registerWithEmail,
   loginWithGoogleAuth,
@@ -67,15 +69,49 @@ export default function UserProfileSection({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [showFirebaseConsoleTip, setShowFirebaseConsoleTip] = useState(false);
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [autoLoginBlockedTip, setAutoLoginBlockedTip] = useState(false);
 
-  // Subscribe to auth state
+  // Subscribe to auth state (auto-login enabled)
   useEffect(() => {
-    const unsubscribe = subscribeToAuth((user) => {
-      setCurrentUser(user);
-      setAuthChecking(false);
-    });
+    const unsubscribe = subscribeToAuth(
+      (user) => {
+        setCurrentUser(user);
+        setAuthChecking(false);
+        if (!user && isAutoLoginBlocked()) {
+          setAutoLoginBlockedTip(true);
+        } else if (user) {
+          setAutoLoginBlockedTip(false);
+          if (!user.isAnonymous) {
+            setUpgradeOpen(false);
+          }
+        }
+      },
+      { autoLogin: true }
+    );
     return () => unsubscribe();
   }, []);
+
+  // Re-enable Auto Login manually
+  const handleManualAutoLogin = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setSubmitting(true);
+    try {
+      const user = await attemptAutoLogin(true);
+      if (user) {
+        setAutoLoginBlockedTip(false);
+        onToast('অটো লগইন সফলভাবে চালু হয়েছে!');
+      } else {
+        setAutoLoginBlockedTip(true);
+        setErrorMsg(
+          'Firebase Console-এ Anonymous লগইন চালু করা নেই। Firebase Console > Authentication > Sign-in method থেকে "Anonymous" অন করে আবার চেষ্টা করুন।'
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   // Handle Account Activation (Name + Email + Password)
   const handleActivateAccount = async (e: React.FormEvent) => {
@@ -102,10 +138,11 @@ export default function UserProfileSection({
 
     setSubmitting(true);
     try {
-      const user = await registerWithEmail(cleanEmail, password, cleanName);
+      await registerWithEmail(cleanEmail, password, cleanName);
       if (onNameActivated && cleanName) {
         onNameActivated(cleanName);
       }
+      setUpgradeOpen(false);
       onToast(`অভিনন্দন ${cleanName}! আপনার অ্যাকাউন্ট সফলভাবে একটিভ হয়েছে।`);
       setSuccessMsg(`স্বাগতম ${cleanName}! আপনার অ্যাকাউন্ট এখন পুরোপুরি সক্রিয়।`);
       setPassword('');
@@ -218,10 +255,13 @@ export default function UserProfileSection({
   }
 
   // ==================== 1. LOGGED IN / ACTIVE STATE ====================
-  if (currentUser) {
+  if (currentUser && !upgradeOpen) {
     const isGoogle = currentUser.providerData.some((p) => p.providerId === 'google.com');
     const isPassword = currentUser.providerData.some((p) => p.providerId === 'password');
-    const userTitle = currentUser.displayName || 'সহজ হিসাব ব্যবহারকারী';
+    const isAnon = currentUser.isAnonymous;
+    const userTitle =
+      currentUser.displayName ||
+      (isAnon ? 'অটো লগইন সক্রিয়' : 'সহজ হিসাব ব্যবহারকারী');
 
     return (
       <div className="bg-white border-2 border-[#137C50]/35 rounded-2xl p-4 sm:p-5 shadow-xs relative overflow-hidden transition-all">
@@ -261,13 +301,15 @@ export default function UserProfileSection({
                 </h3>
                 <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#E7F6EE] text-[#137C50] border border-[#137C50]/20">
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  অ্যাকাউন্ট সক্রিয়
+                  {isAnon ? 'অটো লগইন চালু' : 'অ্যাকাউন্ট সক্রিয়'}
                 </span>
               </div>
 
               <p className="text-xs text-slate-600 truncate mt-0.5 font-medium flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="truncate">{currentUser.email || 'ইমেইল বিহীন'}</span>
+                <span className="truncate">
+                  {currentUser.email || `অটো সেশন আইডি: ${currentUser.uid.slice(0, 10)}...`}
+                </span>
               </p>
 
               <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-400">
@@ -275,18 +317,34 @@ export default function UserProfileSection({
                   লগইন মাধ্যম:{' '}
                   <strong className="text-slate-600 font-semibold">
                     {isPassword
-                      ? 'নাম, ইমেইল ও পাসওয়ার্ড'
+                      ? 'নাম, ইমেইল ও পাসওয়ার্ড (অটো সেভ)'
                       : isGoogle
-                      ? 'Google একাউন্ট'
-                      : 'Firebase Auth'}
+                      ? 'Google একাউন্ট (অটো সেভ)'
+                      : 'Firebase অটো লগইন'}
                   </strong>
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Action Buttons: Logout & Drive Backup */}
+          {/* Action Buttons: Upgrade (if anonymous), Drive Backup & Logout */}
           <div className="flex flex-wrap items-center gap-2 sm:self-center shrink-0">
+            {isAnon && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradeOpen(true);
+                  setMode('activate');
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#E7F6EE] hover:bg-[#D5EFE1] border border-[#137C50]/25 text-xs font-bold text-[#137C50] inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <UserPlus className="w-4 h-4" />
+                ইমেইল যুক্ত করুন
+              </button>
+            )}
+
             {onNavigateToDrive && (
               <button
                 type="button"
@@ -404,6 +462,16 @@ export default function UserProfileSection({
             </button>
           </div>
 
+          {upgradeOpen && currentUser && (
+            <button
+              type="button"
+              onClick={() => setUpgradeOpen(false)}
+              className="min-h-[34px] px-2.5 py-1 text-xs font-semibold text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+            >
+              ফিরুন
+            </button>
+          )}
+
           {variant === 'top' && (
             <button
               type="button"
@@ -417,6 +485,12 @@ export default function UserProfileSection({
           )}
         </div>
       </div>
+
+      {autoLoginBlockedTip && !errorMsg && (
+        <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+          স্বয়ংক্রিয় অটো লগইনের জন্য Firebase Console (<strong>payment-c5701</strong>) &gt; Authentication &gt; Sign-in method থেকে <strong>Anonymous</strong> চালু করুন, অথবা নিচে ইমেইল/Google দিয়ে লগইন করুন (লগইন স্থায়ীভাবে সেভ থাকবে)।
+        </div>
+      )}
 
       {/* Error & Success Messages */}
       {errorMsg && (
@@ -683,8 +757,20 @@ export default function UserProfileSection({
         </div>
       </div>
 
-      {/* Google Login Alternative */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+      {/* Google & Instant Auto Login Alternatives */}
+      <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
+        {!currentUser && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleManualAutoLogin}
+            className="w-full sm:w-auto flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[#E7F6EE] hover:bg-[#D5EFE1] border border-[#137C50]/30 text-xs sm:text-sm font-bold text-[#137C50] inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          >
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span>১-ট্যাপে অটো লগইন চালু করুন</span>
+          </button>
+        )}
+
         <button
           type="button"
           disabled={submitting}

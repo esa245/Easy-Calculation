@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mmp-pro-offline-v2';
+const CACHE_NAME = 'mmp-pro-offline-v3';
 
 const PRECACHE_URLS = [
   '/',
@@ -42,7 +42,11 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
-  if (url.pathname.startsWith('/_next/webpack-hmr') || url.pathname.startsWith('/api/')) {
+  if (
+    url.pathname.startsWith('/_next/webpack-hmr') ||
+    url.pathname.startsWith('/api/') ||
+    (url.pathname.startsWith('/_next/static/') && url.searchParams.has('v'))
+  ) {
     return;
   }
 
@@ -67,7 +71,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Next.js JS/CSS chunks: Network-first so updated or dev bundles are never stale, with offline cache fallback
+  // Production Next.js JS/CSS chunks: Network-first with offline cache fallback
   if (url.origin === self.location.origin && url.pathname.startsWith('/_next/static/')) {
     event.respondWith(
       fetch(request)

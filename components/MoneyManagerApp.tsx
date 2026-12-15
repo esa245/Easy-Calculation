@@ -197,13 +197,16 @@ export default function MoneyManagerApp() {
     () => false
   );
 
-  // Firebase Auth user state
+  // Firebase Auth user state (with automatic persistent login)
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
   useEffect(() => {
-    const unsub = subscribeToAuth((u) => {
-      setCurrentUser(u);
-    });
+    const unsub = subscribeToAuth(
+      (u) => {
+        setCurrentUser(u);
+      },
+      { autoLogin: true }
+    );
     return () => unsub();
   }, []);
 
@@ -934,15 +937,21 @@ export default function MoneyManagerApp() {
             {currentUser ? (
               <>
                 <div className="w-8 h-8 rounded-lg bg-[#137C50] text-white flex items-center justify-center font-bold text-xs shrink-0">
-                  {currentUser.email ? currentUser.email[0].toUpperCase() : '✓'}
+                  {currentUser.displayName
+                    ? currentUser.displayName[0].toUpperCase()
+                    : currentUser.email
+                    ? currentUser.email[0].toUpperCase()
+                    : '✓'}
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-bold text-slate-900 truncate">
-                    {currentUser.displayName || currentUser.email?.split('@')[0]}
+                    {currentUser.displayName ||
+                      currentUser.email?.split('@')[0] ||
+                      (currentUser.isAnonymous ? 'অটো লগইন' : 'ব্যবহারকারী')}
                   </p>
                   <p className="text-[10px] text-emerald-600 truncate flex items-center gap-1 font-medium">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-                    লগইন সক্রিয় (সেটিংস)
+                    {currentUser.isAnonymous ? 'অটো লগইন সক্রিয়' : 'লগইন সক্রিয় (সেটিংস)'}
                   </p>
                 </div>
               </>
@@ -1011,16 +1020,29 @@ export default function MoneyManagerApp() {
             <button
               type="button"
               onClick={() => setActiveNav('settings')}
-              title={currentUser ? `লগইন আছেন: ${currentUser.email || 'ব্যবহারকারী'}` : 'লগইন করুন / সেটিংস'}
+              title={
+                currentUser
+                  ? `লগইন আছেন: ${
+                      currentUser.email ||
+                      (currentUser.isAnonymous ? 'অটো লগইন সক্রিয়' : 'ব্যবহারকারী')
+                    }`
+                  : 'লগইন করুন / সেটিংস'
+              }
               className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
             >
               {currentUser ? (
                 <>
                   <span className="w-5 h-5 rounded-lg bg-[#137C50] text-white flex items-center justify-center font-bold text-[10px] shrink-0">
-                    {currentUser.email ? currentUser.email[0].toUpperCase() : '✓'}
+                    {currentUser.displayName
+                      ? currentUser.displayName[0].toUpperCase()
+                      : currentUser.email
+                      ? currentUser.email[0].toUpperCase()
+                      : '✓'}
                   </span>
                   <span className="max-w-[70px] sm:max-w-[130px] truncate hidden sm:inline text-slate-800">
-                    {currentUser.displayName || currentUser.email?.split('@')[0]}
+                    {currentUser.displayName ||
+                      currentUser.email?.split('@')[0] ||
+                      (currentUser.isAnonymous ? 'অটো লগইন' : 'সক্রিয়')}
                   </span>
                 </>
               ) : (
