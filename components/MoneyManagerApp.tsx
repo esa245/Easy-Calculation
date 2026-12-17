@@ -13,10 +13,12 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Cloud,
   Database,
   Download,
   Home,
+  KeyRound,
   Landmark,
   ListOrdered,
   LogIn,
@@ -27,6 +29,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Tags,
   Trash2,
@@ -37,6 +40,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
+import ActivationGate from '@/components/ActivationGate';
 import CashflowChart, { ChartGranularity } from '@/components/CashflowChart';
 import CategoryManager from '@/components/CategoryManager';
 import ConfirmDialog from '@/components/ConfirmDialog';
@@ -48,6 +52,14 @@ import PWAInstallButton from '@/components/PWAInstallButton';
 import TransactionModal from '@/components/TransactionModal';
 import UserProfileSection from '@/components/UserProfileSection';
 import { subscribeToAuth } from '@/lib/firebaseAuth';
+import {
+  formatRemainingTrialBengali,
+  getServerLicenseSnapshot,
+  getTrialProgressInfo,
+  loadLicenseSnapshot,
+  subscribeLicense,
+  syncLicenseWithServer,
+} from '@/lib/licenseClient';
 import type { User } from 'firebase/auth';
 import {
   CADENCE_OPTIONS,
@@ -197,6 +209,17 @@ export default function MoneyManagerApp() {
     () => false
   );
 
+  // License & 7-day free trial state
+  const licenseState = useSyncExternalStore(
+    subscribeLicense,
+    loadLicenseSnapshot,
+    getServerLicenseSnapshot
+  );
+  const [showActivationPage, setShowActivationPage] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() =>
+    typeof window !== 'undefined' ? Date.now() : 0
+  );
+
   // Firebase Auth user state (with automatic persistent login)
   const [currentUser, setCurrentUser] = useState<User | null>(null);
 
@@ -208,6 +231,30 @@ export default function MoneyManagerApp() {
       { autoLogin: true }
     );
     return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    void syncLicenseWithServer().then(() => {
+      setNowMs(Date.now());
+    });
+
+    const intervalId = setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+
+    const handleRefresh = () => {
+      setNowMs(Date.now());
+      void syncLicenseWithServer();
+    };
+
+    window.addEventListener('focus', handleRefresh);
+    document.addEventListener('visibilitychange', handleRefresh);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', handleRefresh);
+      document.removeEventListener('visibilitychange', handleRefresh);
+    };
   }, []);
 
   useEffect(() => {
@@ -868,6 +915,34 @@ export default function MoneyManagerApp() {
     );
   }
 
+  const trialInfo = getTrialProgressInfo(licenseState, nowMs);
+  const isTrialBlocked = !licenseState.activated && trialInfo.expired;
+  const trialRemainingText = formatRemainingTrialBengali(trialInfo.remainingMs, useBn);
+
+  if (isTrialBlocked || showActivationPage) {
+    return (
+      <ActivationGate
+        licenseState={licenseState}
+        nowMs={nowMs}
+        isBlocked={isTrialBlocked}
+        useBengaliDigits={useBn}
+        savedTransactionCount={transactions.length}
+        onBackToSettings={
+          isTrialBlocked
+            ? undefined
+            : () => {
+                setShowActivationPage(false);
+                setActiveNav('settings');
+              }
+        }
+        onActivated={(_, message) => {
+          setShowActivationPage(false);
+          showToast(message);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F6F8FA] text-[#0F172A] flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
@@ -970,6 +1045,28 @@ export default function MoneyManagerApp() {
                 </div>
               </>
             )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowActivationPage(true)}
+            className="w-full p-2.5 rounded-xl border border-[#137C50]/25 bg-[#E7F6EE]/60 hover:bg-[#E7F6EE] flex items-center gap-2.5 text-left transition-colors cursor-pointer"
+          >
+            <div className="w-8 h-8 rounded-lg bg-[#137C50] text-white flex items-center justify-center shrink-0">
+              {licenseState.activated ? (
+                <ShieldCheck className="w-4 h-4" />
+              ) : (
+                <Clock className="w-4 h-4" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-slate-900 truncate">
+                {licenseState.activated ? 'লাইসেন্স সক্রিয়' : '৭ দিন ফ্রি ট্রায়াল'}
+              </p>
+              <p className="text-[10px] text-[#137C50] truncate font-medium">
+                {licenseState.activated ? 'স্থায়ীভাবে আনলক করা আছে' : trialRemainingText}
+              </p>
+            </div>
           </button>
 
           <div>
@@ -1814,6 +1911,62 @@ export default function MoneyManagerApp() {
           {/* ==================== SETTINGS MENU (UNIFORM ICON CARDS) ==================== */}
           {activeNav === 'settings' && (
             <section className="max-w-3xl space-y-4">
+              {/* App License & 7-Day Trial Status Card */}
+              <div className="bg-white border-2 border-[#137C50]/30 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-2xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                        licenseState.activated
+                          ? 'bg-[#E7F6EE] text-[#137C50]'
+                          : 'bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      {licenseState.activated ? (
+                        <ShieldCheck className="w-5 h-5" />
+                      ) : (
+                        <KeyRound className="w-5 h-5" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                        {licenseState.activated
+                          ? 'অ্যাপ অ্যাক্টিভেশন ও লাইসেন্স (সক্রিয়)'
+                          : '৭ দিনের ফ্রি ট্রায়াল ও অ্যাক্টিভেশন'}
+                      </h2>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        {licenseState.activated
+                          ? `কোড (${licenseState.maskedCode || 'যাচাইকৃত'}) এই ডিভাইসে স্থায়ীভাবে যুক্ত আছে। আর কখনো কোড লাগবে না।`
+                          : `বাকি সময়: ${trialRemainingText} · ৫০% ছাড়ে মাত্র ৳২৫০ টাকায় স্থায়ী কোড নিয়ে আনলক করুন।`}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowActivationPage(true)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#137C50] hover:bg-[#0F6842] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <KeyRound className="w-4 h-4 shrink-0" />
+                    <span>লগইন / অ্যাক্টিভেশন পেজে যান</span>
+                  </button>
+                </div>
+
+                {!licenseState.activated && (
+                  <div className="space-y-1.5">
+                    <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#137C50] transition-all"
+                        style={{ width: `${Math.max(4, 100 - trialInfo.usedPercent)}%` }}
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      ৭ দিন পূর্ণ হলে অ্যাপ স্বয়ংক্রিয়ভাবে ব্লক হয়ে কোড চাইবে; কোড দিলে আপনার সব হিসাব আগের মতোই অক্ষুণ্ণ থাকবে।
+                    </p>
+                  </div>
+                )}
+              </div>
+
               {/* Profile & Account Section with Logout Button (খালি সেটিংস এর ভেতরে থাকবে) */}
               <UserProfileSection
                 variant="settings"
