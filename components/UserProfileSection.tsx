@@ -12,7 +12,6 @@ import {
   isAutoLoginBlocked,
   loginWithEmail,
   registerWithEmail,
-  loginWithGoogleAuth,
   logoutUser,
   getBengaliAuthError,
 } from '@/lib/firebaseAuth';
@@ -205,28 +204,6 @@ export default function UserProfileSection({
       onToast('পাসওয়ার্ড রিসেট ইমেইল পাঠানো হয়েছে');
     } catch (err: any) {
       setErrorMsg(getBengaliAuthError(err));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  // Handle Google Login
-  const handleGoogleLogin = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setShowFirebaseConsoleTip(false);
-    setSubmitting(true);
-
-    try {
-      const { user } = await loginWithGoogleAuth();
-      if (onNameActivated && user.displayName) {
-        onNameActivated(user.displayName);
-      }
-      onToast(`স্বাগতম! Google দিয়ে ${user.email} হিসেবে একটিভ হয়েছে।`);
-    } catch (err: any) {
-      if (err?.code !== 'auth/popup-closed-by-user') {
-        setErrorMsg(getBengaliAuthError(err));
-      }
     } finally {
       setSubmitting(false);
     }
@@ -757,9 +734,9 @@ export default function UserProfileSection({
         </div>
       </div>
 
-      {/* Google & Instant Auto Login Alternatives */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
-        {!currentUser && (
+      {/* 1-Tap Auto Login Alternative */}
+      {!currentUser && (
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5">
           <button
             type="button"
             disabled={submitting}
@@ -769,45 +746,18 @@ export default function UserProfileSection({
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span>১-ট্যাপে অটো লগইন চালু করুন</span>
           </button>
-        )}
 
-        <button
-          type="button"
-          disabled={submitting}
-          onClick={handleGoogleLogin}
-          className="w-full sm:w-auto flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 shadow-2xs text-xs sm:text-sm font-semibold text-slate-800 inline-flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
-        >
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-            <path
-              fill="#4285F4"
-              d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.1.74-2.5 1.18-4.05 1.18-3.12 0-5.77-2.11-6.72-4.95H1.2v3.15C3.17 21.36 7.22 24 12 24z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.28 14.27c-.25-.74-.38-1.54-.38-2.27 0-.73.13-1.53.38-2.27V6.58H1.2C.44 8.12 0 9.87 0 12s.44 3.88 1.2 5.42l4.08-3.15z"
-            />
-            <path
-              fill="#EA4335"
-              d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.22 0 3.17 2.64 1.2 6.58l4.08 3.15c.95-2.84 3.6-4.98 6.72-4.98z"
-            />
-          </svg>
-          <span>Google দিয়ে এক-ক্লিকে একটিভ করুন</span>
-        </button>
-
-        {variant === 'top' && (
-          <button
-            type="button"
-            onClick={() => setIsCollapsed(true)}
-            className="text-xs text-slate-500 hover:text-slate-800 transition-colors"
-          >
-            লগইন ছাড়াই অফলাইনে চালান
-          </button>
-        )}
-      </div>
+          {variant === 'top' && (
+            <button
+              type="button"
+              onClick={() => setIsCollapsed(true)}
+              className="text-xs text-slate-500 hover:text-slate-800 transition-colors"
+            >
+              লগইন ছাড়াই অফলাইনে চালান
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

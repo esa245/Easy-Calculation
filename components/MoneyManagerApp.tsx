@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import ActivationGate from '@/components/ActivationGate';
+import AppShareSection from '@/components/AppShareSection';
 import CashflowChart, { ChartGranularity } from '@/components/CashflowChart';
 import CategoryManager from '@/components/CategoryManager';
 import ConfirmDialog from '@/components/ConfirmDialog';
@@ -1966,6 +1967,9 @@ export default function MoneyManagerApp() {
                   </div>
                 )}
               </div>
+
+              {/* App Share Card (সুন্দর শেয়ার বাটন ও শেয়ার প্যানেল) */}
+              <AppShareSection onToast={showToast} />
 
               {/* Profile & Account Section with Logout Button (খালি সেটিংস এর ভেতরে থাকবে) */}
               <UserProfileSection

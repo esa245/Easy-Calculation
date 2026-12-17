@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Noto_Sans_Bengali, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import CopyProtection from '@/components/CopyProtection';
 import OfflineIndicator from '@/components/OfflineIndicator';
 import PWARegister from '@/components/PWARegister';
 import './globals.css';
@@ -65,9 +66,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`${notoSansBengali.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
       <body
-        className="font-sans bg-[#F6F8FA] text-[#0F172A] antialiased selection:bg-[#137C50]/15 selection:text-[#137C50]"
+        className="font-sans bg-[#F6F8FA] text-[#0F172A] antialiased selection:bg-transparent selection:text-inherit"
         suppressHydrationWarning
       >
+        <CopyProtection />
         <PWARegister />
         {children}
         <OfflineIndicator />
