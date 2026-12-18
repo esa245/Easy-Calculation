@@ -7,20 +7,73 @@ export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const LICENSE_STORAGE_KEY = 'mmp_pro_license_v1';
 export const DEVICE_ID_STORAGE_KEY = 'mmp_pro_device_id_v1';
 export const DEVICE_ID_COOKIE = 'sohoj_device_id';
+export const PENDING_REF_STORAGE_KEY = 'mmp_pro_referred_by_v1';
 
-export const CONTACT_LINKS = {
+export interface ContactLinksState {
+  telegram: string;
+  telegramLabel: string;
+  whatsappChat: string;
+  whatsappGroup: string;
+  email: string;
+}
+
+export const CONTACT_LINKS: ContactLinksState = {
   telegram: 'https://t.me/Isahakali32',
   telegramLabel: 't.me/Isahakali32',
   whatsappChat: 'https://wa.me/isahakalli',
   whatsappGroup: 'https://chat.whatsapp.com/CdEldB3Dl0xK7LD4oTjJVU?s=cl&p=a&iam=2',
   email: 'itsesa544@gmail.com',
-} as const;
+};
 
 export const OFFER_PRICING = {
   originalPrice: 500,
   offerPrice: 250,
   discountPercent: 50,
 } as const;
+
+export type WithdrawMethod = 'bkash' | 'nagad';
+export type WithdrawStatus = 'pending' | 'paid' | 'rejected';
+
+export interface ClientWithdrawRequest {
+  id: string;
+  referrerDeviceId: string;
+  referrerCode: string;
+  method: WithdrawMethod;
+  walletNumber: string;
+  amount: number;
+  status: WithdrawStatus;
+  createdAt: number;
+  updatedAt: number;
+  note?: string;
+}
+
+export interface ClientReferralSummary {
+  myCode: string;
+  referredByCode: string | null;
+  joinedCount: number;
+  pendingTrialCount: number;
+  paidCount: number;
+  rewardPerPaidTaka: number;
+  totalEarnedTaka: number;
+  pendingWithdrawTaka: number;
+  paidOutTaka: number;
+  availableBalanceTaka: number;
+  withdrawals: ClientWithdrawRequest[];
+}
+
+const DEFAULT_REFERRAL_SUMMARY: ClientReferralSummary = {
+  myCode: '',
+  referredByCode: null,
+  joinedCount: 0,
+  pendingTrialCount: 0,
+  paidCount: 0,
+  rewardPerPaidTaka: 100,
+  totalEarnedTaka: 0,
+  pendingWithdrawTaka: 0,
+  paidOutTaka: 0,
+  availableBalanceTaka: 0,
+  withdrawals: [],
+};
 
 export interface ClientLicenseState {
   deviceId: string;
@@ -31,6 +84,8 @@ export interface ClientLicenseState {
   trialExpiresAt: number;
   trialEntered: boolean;
   lastSyncedAt: number | null;
+  contactSettings: ContactLinksState;
+  referral: ClientReferralSummary;
 }
 
 const SERVER_LICENSE_SNAPSHOT: ClientLicenseState = {
@@ -42,6 +97,8 @@ const SERVER_LICENSE_SNAPSHOT: ClientLicenseState = {
   trialExpiresAt: 0,
   trialEntered: false,
   lastSyncedAt: null,
+  contactSettings: CONTACT_LINKS,
+  referral: DEFAULT_REFERRAL_SUMMARY,
 };
 
 let cachedLicenseSnapshot: ClientLicenseState | null = null;
@@ -134,6 +191,38 @@ export function getOrCreateDeviceId(): string {
   }
 }
 
+export function captureReferralCodeFromUrl(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const refParam = url.searchParams.get('ref');
+    if (refParam) {
+      const converted = refParam.replace(/[০-৯]/g, (d) => String('০১২৩৪৫৬৭৮৯'.indexOf(d)));
+      const digits = converted.replace(/\D/g, '');
+      if (digits.length === 6) {
+        window.localStorage.setItem(PENDING_REF_STORAGE_KEY, digits);
+        return digits;
+      }
+    }
+    const saved = window.localStorage.getItem(PENDING_REF_STORAGE_KEY);
+    if (saved && /^\d{6}$/.test(saved)) return saved;
+  } catch {
+    // ignore URL/storage errors
+  }
+  return null;
+}
+
+export function getSavedPendingReferralCode(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = window.localStorage.getItem(PENDING_REF_STORAGE_KEY);
+    if (saved && /^\d{6}$/.test(saved)) return saved;
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 function saveLicenseState(next: ClientLicenseState): ClientLicenseState {
   cachedLicenseSnapshot = next;
   if (typeof window !== 'undefined') {
@@ -145,6 +234,43 @@ function saveLicenseState(next: ClientLicenseState): ClientLicenseState {
   }
   emitLicenseChange();
   return next;
+}
+
+function normalizeContactLinks(raw: unknown): ContactLinksState {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<ContactLinksState>) : {};
+  return {
+    telegram: typeof obj.telegram === 'string' && obj.telegram ? obj.telegram : CONTACT_LINKS.telegram,
+    telegramLabel:
+      typeof obj.telegramLabel === 'string' && obj.telegramLabel
+        ? obj.telegramLabel
+        : CONTACT_LINKS.telegramLabel,
+    whatsappChat:
+      typeof obj.whatsappChat === 'string' && obj.whatsappChat
+        ? obj.whatsappChat
+        : CONTACT_LINKS.whatsappChat,
+    whatsappGroup:
+      typeof obj.whatsappGroup === 'string' && obj.whatsappGroup
+        ? obj.whatsappGroup
+        : CONTACT_LINKS.whatsappGroup,
+    email: typeof obj.email === 'string' && obj.email ? obj.email : CONTACT_LINKS.email,
+  };
+}
+
+function normalizeReferralSummary(raw: unknown): ClientReferralSummary {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<ClientReferralSummary>) : {};
+  return {
+    myCode: typeof obj.myCode === 'string' ? obj.myCode : '',
+    referredByCode: typeof obj.referredByCode === 'string' ? obj.referredByCode : null,
+    joinedCount: typeof obj.joinedCount === 'number' ? obj.joinedCount : 0,
+    pendingTrialCount: typeof obj.pendingTrialCount === 'number' ? obj.pendingTrialCount : 0,
+    paidCount: typeof obj.paidCount === 'number' ? obj.paidCount : 0,
+    rewardPerPaidTaka: typeof obj.rewardPerPaidTaka === 'number' ? obj.rewardPerPaidTaka : 100,
+    totalEarnedTaka: typeof obj.totalEarnedTaka === 'number' ? obj.totalEarnedTaka : 0,
+    pendingWithdrawTaka: typeof obj.pendingWithdrawTaka === 'number' ? obj.pendingWithdrawTaka : 0,
+    paidOutTaka: typeof obj.paidOutTaka === 'number' ? obj.paidOutTaka : 0,
+    availableBalanceTaka: typeof obj.availableBalanceTaka === 'number' ? obj.availableBalanceTaka : 0,
+    withdrawals: Array.isArray(obj.withdrawals) ? obj.withdrawals : [],
+  };
 }
 
 export function loadLicenseSnapshot(): ClientLicenseState {
@@ -183,6 +309,8 @@ export function loadLicenseSnapshot(): ClientLicenseState {
         trialExpiresAt: validExpires,
         trialEntered: Boolean(parsed.trialEntered),
         lastSyncedAt: typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : null,
+        contactSettings: normalizeContactLinks(parsed.contactSettings),
+        referral: normalizeReferralSummary(parsed.referral),
       };
       cachedLicenseSnapshot = normalized;
       return normalized;
@@ -200,6 +328,8 @@ export function loadLicenseSnapshot(): ClientLicenseState {
     trialExpiresAt: now + TRIAL_DURATION_MS,
     trialEntered: false,
     lastSyncedAt: null,
+    contactSettings: CONTACT_LINKS,
+    referral: DEFAULT_REFERRAL_SUMMARY,
   };
 
   try {
@@ -220,9 +350,19 @@ export function markTrialEntered(): ClientLicenseState {
   });
 }
 
+export function updateLocalContactSettings(nextContacts: ContactLinksState): ClientLicenseState {
+  const current = loadLicenseSnapshot();
+  return saveLicenseState({
+    ...current,
+    contactSettings: normalizeContactLinks(nextContacts),
+  });
+}
+
 export async function syncLicenseWithServer(): Promise<ClientLicenseState> {
   const current = loadLicenseSnapshot();
   if (typeof window === 'undefined' || !current.deviceId) return current;
+
+  const pendingRef = captureReferralCodeFromUrl();
 
   try {
     const res = await fetch('/api/license/status', {
@@ -231,6 +371,7 @@ export async function syncLicenseWithServer(): Promise<ClientLicenseState> {
       body: JSON.stringify({
         deviceId: current.deviceId,
         trialStartedAt: current.trialStartedAt,
+        referredByCode: pendingRef,
       }),
       cache: 'no-store',
     });
@@ -242,6 +383,8 @@ export async function syncLicenseWithServer(): Promise<ClientLicenseState> {
       activatedAt?: number | null;
       trialStartedAt?: number;
       trialExpiresAt?: number;
+      contactSettings?: ContactLinksState;
+      referral?: ClientReferralSummary;
     };
 
     const serverActivated = Boolean(data.activated);
@@ -256,6 +399,12 @@ export async function syncLicenseWithServer(): Promise<ClientLicenseState> {
         typeof data.trialExpiresAt === 'number' ? data.trialExpiresAt : current.trialExpiresAt,
       trialEntered: current.trialEntered,
       lastSyncedAt: Date.now(),
+      contactSettings: data.contactSettings
+        ? normalizeContactLinks(data.contactSettings)
+        : current.contactSettings,
+      referral: data.referral
+        ? normalizeReferralSummary(data.referral)
+        : current.referral,
     };
 
     return saveLicenseState(next);
@@ -271,7 +420,10 @@ export interface ActivateAttemptResult {
   state?: ClientLicenseState;
 }
 
-export async function submitActivationCode(rawCode: string): Promise<ActivateAttemptResult> {
+export async function submitActivationCode(
+  rawCode: string,
+  optionalReferralCode?: string
+): Promise<ActivateAttemptResult> {
   const current = loadLicenseSnapshot();
   const compactLen = rawCode.replace(/[^a-z0-9]/gi, '').length;
 
@@ -281,6 +433,8 @@ export async function submitActivationCode(rawCode: string): Promise<ActivateAtt
       message: 'কোডটি অবশ্যই ২০ অক্ষর/সংখ্যার হতে হবে (যেমন: kfxmqtprbv-jnhzdwc-001)।',
     };
   }
+
+  const pendingRef = optionalReferralCode?.trim() || getSavedPendingReferralCode();
 
   try {
     const deviceLabel =
@@ -294,6 +448,7 @@ export async function submitActivationCode(rawCode: string): Promise<ActivateAtt
         deviceId: current.deviceId,
         deviceLabel,
         trialStartedAt: current.trialStartedAt,
+        referredByCode: pendingRef,
       }),
       cache: 'no-store',
     });
@@ -306,6 +461,8 @@ export async function submitActivationCode(rawCode: string): Promise<ActivateAtt
       activatedAt?: number | null;
       trialStartedAt?: number;
       trialExpiresAt?: number;
+      contactSettings?: ContactLinksState;
+      referral?: ClientReferralSummary;
       message?: string;
     };
 
@@ -329,6 +486,12 @@ export async function submitActivationCode(rawCode: string): Promise<ActivateAtt
         typeof data.trialExpiresAt === 'number' ? data.trialExpiresAt : current.trialExpiresAt,
       trialEntered: true,
       lastSyncedAt: Date.now(),
+      contactSettings: data.contactSettings
+        ? normalizeContactLinks(data.contactSettings)
+        : current.contactSettings,
+      referral: data.referral
+        ? normalizeReferralSummary(data.referral)
+        : current.referral,
     });
 
     return {
@@ -370,6 +533,8 @@ export async function releaseCurrentDeviceLicense(): Promise<ActivateAttemptResu
       ok?: boolean;
       trialStartedAt?: number;
       trialExpiresAt?: number;
+      contactSettings?: ContactLinksState;
+      referral?: ClientReferralSummary;
       message?: string;
     };
 
@@ -393,6 +558,12 @@ export async function releaseCurrentDeviceLicense(): Promise<ActivateAttemptResu
         typeof data.trialExpiresAt === 'number' ? data.trialExpiresAt : current.trialExpiresAt,
       trialEntered: false,
       lastSyncedAt: Date.now(),
+      contactSettings: data.contactSettings
+        ? normalizeContactLinks(data.contactSettings)
+        : current.contactSettings,
+      referral: data.referral
+        ? normalizeReferralSummary(data.referral)
+        : current.referral,
     });
 
     return {
@@ -406,6 +577,100 @@ export async function releaseCurrentDeviceLicense(): Promise<ActivateAttemptResu
       ok: false,
       message:
         'কোডটি লগআউট/ক্যানসেল করে অন্য মোবাইলের জন্য মুক্ত করতে ইন্টারনেট সংযোগ প্রয়োজন।',
+    };
+  }
+}
+
+export async function bindReferralCode(referralCode: string): Promise<ActivateAttemptResult> {
+  const current = loadLicenseSnapshot();
+  try {
+    const res = await fetch('/api/referral/bind', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: current.deviceId,
+        referralCode,
+      }),
+      cache: 'no-store',
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      message?: string;
+      referral?: ClientReferralSummary;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        message: data.message || 'রেফার কোড যুক্ত করা যায়নি।',
+      };
+    }
+
+    const next = saveLicenseState({
+      ...current,
+      referral: data.referral ? normalizeReferralSummary(data.referral) : current.referral,
+    });
+
+    return {
+      ok: true,
+      message: data.message || 'রেফার কোড যুক্ত হয়েছে!',
+      state: next,
+    };
+  } catch {
+    return {
+      ok: false,
+      message: 'ইন্টারনেট সংযোগ ছাড়া রেফার কোড যাচাই করা যায়নি।',
+    };
+  }
+}
+
+export async function submitWithdrawRequest(params: {
+  method: WithdrawMethod;
+  walletNumber: string;
+  amount: number;
+}): Promise<ActivateAttemptResult> {
+  const current = loadLicenseSnapshot();
+  try {
+    const res = await fetch('/api/referral/withdraw', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: current.deviceId,
+        method: params.method,
+        walletNumber: params.walletNumber,
+        amount: params.amount,
+      }),
+      cache: 'no-store',
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      message?: string;
+      referral?: ClientReferralSummary;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        message: data.message || 'টাকা উত্তোলনের অনুরোধ পাঠানো যায়নি।',
+      };
+    }
+
+    const next = saveLicenseState({
+      ...current,
+      referral: data.referral ? normalizeReferralSummary(data.referral) : current.referral,
+    });
+
+    return {
+      ok: true,
+      message: data.message || 'টাকা উত্তোলনের অনুরোধ অ্যাডমিনের কাছে পাঠানো হয়েছে!',
+      state: next,
+    };
+  } catch {
+    return {
+      ok: false,
+      message: 'টাকা উত্তোলনের অনুরোধ পাঠাতে ইন্টারনেট সংযোগ প্রয়োজন।',
     };
   }
 }

@@ -15,10 +15,12 @@ export async function GET(req: NextRequest) {
 
     const rawStart = req.nextUrl.searchParams.get('trialStartedAt');
     const clientTrialStartedAt = rawStart ? Number(rawStart) : undefined;
+    const referredByCode = req.nextUrl.searchParams.get('referredByCode');
 
     const status = await getOrInitDeviceStatus({
       deviceId,
       clientTrialStartedAt,
+      referredByCode,
     });
 
     return NextResponse.json(status);
@@ -35,6 +37,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as {
       deviceId?: unknown;
       trialStartedAt?: unknown;
+      referredByCode?: unknown;
     };
     const deviceId = sanitizeDeviceId(body.deviceId);
     if (!deviceId) {
@@ -47,6 +50,7 @@ export async function POST(req: NextRequest) {
     const status = await getOrInitDeviceStatus({
       deviceId,
       clientTrialStartedAt: body.trialStartedAt,
+      referredByCode: body.referredByCode,
     });
 
     return NextResponse.json(status);

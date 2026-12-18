@@ -25,6 +25,7 @@ import {
   ClientLicenseState,
   OFFER_PRICING,
   formatRemainingTrialBengali,
+  getSavedPendingReferralCode,
   getTrialProgressInfo,
   releaseCurrentDeviceLicense,
   submitActivationCode,
@@ -54,12 +55,15 @@ export default function ActivationGate({
   onReleased,
 }: ActivationGateProps) {
   const [codeInput, setCodeInput] = useState('');
+  const [referralInput, setReferralInput] = useState(() => getSavedPendingReferralCode() ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [releasing, setReleasing] = useState(false);
   const [releaseConfirmOpen, setReleaseConfirmOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const contacts = licenseState.contactSettings || CONTACT_LINKS;
+  const boundReferralCode = licenseState.referral?.referredByCode;
   const trialInfo = getTrialProgressInfo(licenseState, nowMs);
   const compactLength = codeInput.replace(/[^a-z0-9]/gi, '').length;
   const remainingLabel = formatRemainingTrialBengali(trialInfo.remainingMs, useBengaliDigits);
@@ -78,7 +82,7 @@ export default function ActivationGate({
 
     setSubmitting(true);
     try {
-      const result = await submitActivationCode(codeInput);
+      const result = await submitActivationCode(codeInput, referralInput);
       if (!result.ok || !result.state) {
         setErrorMsg(result.message);
         return;
@@ -329,6 +333,40 @@ export default function ActivationGate({
                   </p>
                 </div>
 
+                {/* Optional 6-Digit Referral Code */}
+                {boundReferralCode ? (
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-emerald-900 font-medium">
+                      রেফার কোড যুক্ত আছে:{' '}
+                      <strong className="font-mono">{boundReferralCode}</strong>
+                    </span>
+                    <span className="text-emerald-700 font-semibold">
+                      অ্যাক্টিভ করলে বন্ধুর ৳১০০ চালু হবে
+                    </span>
+                  </div>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="activation-referral-input"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      বন্ধুর ৬ সংখ্যার রেফার কোড (যদি থাকে — ঐচ্ছিক)
+                    </label>
+                    <input
+                      id="activation-referral-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={referralInput}
+                      onChange={(e) =>
+                        setReferralInput(e.target.value.replace(/[^0-9০-৯]/g, '').slice(0, 6))
+                      }
+                      placeholder="যেমন: 482915"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 focus:border-[#137C50] bg-slate-50/60 focus:bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    />
+                  </div>
+                )}
+
                 {errorMsg && (
                   <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-700 flex items-start gap-2.5">
                     <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -389,7 +427,7 @@ export default function ActivationGate({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <a
-                  href={CONTACT_LINKS.whatsappChat}
+                  href={contacts.whatsappChat}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="min-h-[48px] px-4 py-2.5 rounded-xl bg-[#E7F6EE] hover:bg-[#D5EFE1] border border-[#137C50]/25 text-[#0F5E3C] text-xs sm:text-sm font-bold flex items-center justify-between gap-2 transition-colors"
@@ -402,20 +440,20 @@ export default function ActivationGate({
                 </a>
 
                 <a
-                  href={CONTACT_LINKS.telegram}
+                  href={contacts.telegram}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="min-h-[48px] px-4 py-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 text-xs sm:text-sm font-bold flex items-center justify-between gap-2 transition-colors"
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Send className="w-4 h-4 text-sky-600 shrink-0" />
-                    <span className="truncate">টেলিগ্রাম ({CONTACT_LINKS.telegramLabel})</span>
+                    <span className="truncate">টেলিগ্রাম ({contacts.telegramLabel})</span>
                   </span>
                   <span className="text-[11px] font-medium text-sky-700 shrink-0">Telegram</span>
                 </a>
 
                 <a
-                  href={CONTACT_LINKS.whatsappGroup}
+                  href={contacts.whatsappGroup}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-50/70 hover:bg-emerald-100/80 border border-emerald-200 text-emerald-950 text-xs sm:text-sm font-bold flex items-center justify-between gap-2 transition-colors"
@@ -428,12 +466,12 @@ export default function ActivationGate({
                 </a>
 
                 <a
-                  href={`mailto:${CONTACT_LINKS.email}`}
+                  href={`mailto:${contacts.email}`}
                   className="min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-800 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-colors"
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Mail className="w-4 h-4 text-slate-600 shrink-0" />
-                    <span className="truncate">{CONTACT_LINKS.email}</span>
+                    <span className="truncate">{contacts.email}</span>
                   </span>
                   <span className="text-[11px] font-medium text-slate-500 shrink-0">Email</span>
                 </a>

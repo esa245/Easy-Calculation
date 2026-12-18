@@ -20,6 +20,7 @@ import {
   KeyRound,
   Landmark,
   ListOrdered,
+  Lock,
   LogOut,
   Minus,
   Pencil,
@@ -49,8 +50,10 @@ import HisabCalculatorModal, { CalculatorTab } from '@/components/HisabCalculato
 import MonthlyArchiveManager from '@/components/MonthlyArchiveManager';
 import MyAssetSection from '@/components/MyAssetSection';
 import PWAInstallButton from '@/components/PWAInstallButton';
+import SimpleAdminPanel from '@/components/SimpleAdminPanel';
 import TransactionModal from '@/components/TransactionModal';
 import {
+  captureReferralCodeFromUrl,
   formatRemainingTrialBengali,
   getServerLicenseSnapshot,
   getTrialProgressInfo,
@@ -120,6 +123,7 @@ type NavSection =
   | 'settings-budget'
   | 'settings-monthly'
   | 'settings-backup'
+  | 'settings-admin'
   | 'settings-reset';
 
 export default function MoneyManagerApp() {
@@ -222,6 +226,7 @@ export default function MoneyManagerApp() {
   );
 
   useEffect(() => {
+    captureReferralCodeFromUrl();
     void syncLicenseWithServer().then(() => {
       setNowMs(Date.now());
     });
@@ -754,6 +759,7 @@ export default function MoneyManagerApp() {
     'settings-monthly': 'মাস শেষ ও সংরক্ষিত হিসাব',
     'settings-budget': 'হিসাব ও বাজেট সেটিংস',
     'settings-backup': 'ডেটা ব্যাকআপ ও পুনরুদ্ধার',
+    'settings-admin': 'সাধারণ অ্যাডমিন প্যানেল',
     'settings-reset': 'সব হিসাব মুছে ফেলুন',
   };
 
@@ -763,6 +769,7 @@ export default function MoneyManagerApp() {
     activeNav === 'settings-monthly' ||
     activeNav === 'settings-budget' ||
     activeNav === 'settings-backup' ||
+    activeNav === 'settings-admin' ||
     activeNav === 'settings-reset';
 
   const sidebarItems: { id: NavSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -1938,8 +1945,27 @@ export default function MoneyManagerApp() {
                 )}
               </div>
 
-              {/* App Share Card (সুন্দর শেয়ার বাটন ও শেয়ার প্যানেল) */}
-              <AppShareSection onToast={showToast} />
+              {/* Simple Admin Panel Entry Card in Settings */}
+              <button
+                type="button"
+                onClick={() => setActiveNav('settings-admin')}
+                className="w-full min-h-[74px] bg-white border border-slate-200/90 hover:border-slate-400 hover:bg-slate-50/70 rounded-2xl p-4 sm:px-5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                    <Lock className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                      অ্যাডমিন প্যানেল
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                      রেফার পেমেন্ট (বিকাশ/নগদ) অনুমোদন ও যোগাযোগের তথ্য পরিবর্তন
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
+              </button>
 
               <PWAInstallButton variant="card" onToast={showToast} />
 
@@ -2057,6 +2083,31 @@ export default function MoneyManagerApp() {
                 </div>
                 <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
               </button>
+
+              {/* Referral & Share Board at bottom of Settings */}
+              <AppShareSection
+                referral={licenseState.referral}
+                useBengaliDigits={useBn}
+                onToast={showToast}
+              />
+            </section>
+          )}
+
+          {/* ==================== DEDICATED SIMPLE ADMIN PANEL PAGE ==================== */}
+          {activeNav === 'settings-admin' && (
+            <section className="max-w-3xl space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveNav('settings')}
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  সেটিংসে ফিরুন
+                </button>
+              </div>
+
+              <SimpleAdminPanel useBengaliDigits={useBn} onToast={showToast} />
             </section>
           )}
 

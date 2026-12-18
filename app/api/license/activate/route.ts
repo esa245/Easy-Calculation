@@ -10,6 +10,7 @@ export async function POST(req: NextRequest) {
       deviceId?: unknown;
       deviceLabel?: unknown;
       trialStartedAt?: unknown;
+      referredByCode?: unknown;
     };
 
     const deviceId = sanitizeDeviceId(body.deviceId);
@@ -31,6 +32,7 @@ export async function POST(req: NextRequest) {
       deviceId,
       deviceLabel,
       clientTrialStartedAt: body.trialStartedAt,
+      referredByCode: body.referredByCode,
     });
 
     if (!result.ok) {
