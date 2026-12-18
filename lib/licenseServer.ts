@@ -280,7 +280,7 @@ export async function activateLicenseCode(params: {
         httpStatus: 409,
         errorCode: 'CODE_ALREADY_USED',
         message:
-          'এই অ্যাক্টিভেশন কোডটি ইতিমধ্যে অন্য একটি মোবাইলে ব্যবহার করা হয়েছে। একটি কোড দ্বিতীয়বার অন্য ডিভাইসে ব্যবহার করা যাবে না।',
+          'এই অ্যাক্টিভেশন কোডটি বর্তমানে অন্য একটি মোবাইলে চালু রয়েছে। ওই মোবাইল থেকে কোডটি লগআউট/ক্যানসেল না করা পর্যন্ত এখানে চালু করা যাবে না।',
       };
     }
 
@@ -326,6 +326,59 @@ export async function activateLicenseCode(params: {
         trialExpiresAt: trial.expiresAt,
         remainingMs,
         trialExpired: now >= trial.expiresAt,
+        serverNow: now,
+      },
+    };
+  });
+}
+
+export async function releaseLicenseForDevice(params: {
+  deviceId: string;
+}): Promise<{
+  ok: true;
+  released: boolean;
+  status: LicenseStatusResponse;
+}> {
+  return runSerialized(async () => {
+    const store = await readStore();
+    const now = Date.now();
+    const { deviceId } = params;
+
+    let released = false;
+    for (const [codeKey, claim] of Object.entries(store.claims)) {
+      if (claim && claim.deviceId === deviceId) {
+        delete store.claims[codeKey];
+        released = true;
+      }
+    }
+
+    let trial = store.trials[deviceId];
+    if (!trial) {
+      trial = {
+        deviceId,
+        startedAt: now,
+        expiresAt: now + TRIAL_DURATION_MS,
+      };
+      store.trials[deviceId] = trial;
+    }
+
+    await writeStore(store);
+
+    const remainingMs = Math.max(0, trial.expiresAt - now);
+    const trialExpired = now >= trial.expiresAt;
+
+    return {
+      ok: true,
+      released,
+      status: {
+        activated: false,
+        status: trialExpired ? 'blocked' : 'trial',
+        maskedCode: null,
+        activatedAt: null,
+        trialStartedAt: trial.startedAt,
+        trialExpiresAt: trial.expiresAt,
+        remainingMs,
+        trialExpired,
         serverNow: now,
       },
     };

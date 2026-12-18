@@ -3,18 +3,22 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   ChevronLeft,
   Clock,
   KeyRound,
   Lock,
+  LogOut,
   Mail,
   MessageCircle,
   RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Users,
 } from 'lucide-react';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import { formatNumber } from '@/lib/ledger';
 import {
   CONTACT_LINKS,
@@ -22,6 +26,7 @@ import {
   OFFER_PRICING,
   formatRemainingTrialBengali,
   getTrialProgressInfo,
+  releaseCurrentDeviceLicense,
   submitActivationCode,
 } from '@/lib/licenseClient';
 
@@ -31,8 +36,10 @@ interface ActivationGateProps {
   isBlocked: boolean;
   useBengaliDigits: boolean;
   savedTransactionCount: number;
+  onEnterTrial?: () => void;
   onBackToSettings?: () => void;
   onActivated: (nextState: ClientLicenseState, message: string) => void;
+  onReleased?: (nextState: ClientLicenseState, message: string) => void;
 }
 
 export default function ActivationGate({
@@ -41,11 +48,15 @@ export default function ActivationGate({
   isBlocked,
   useBengaliDigits,
   savedTransactionCount,
+  onEnterTrial,
   onBackToSettings,
   onActivated,
+  onReleased,
 }: ActivationGateProps) {
   const [codeInput, setCodeInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [releasing, setReleasing] = useState(false);
+  const [releaseConfirmOpen, setReleaseConfirmOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -80,10 +91,28 @@ export default function ActivationGate({
     }
   };
 
+  const handleReleaseCode = async () => {
+    setReleaseConfirmOpen(false);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setReleasing(true);
+    try {
+      const result = await releaseCurrentDeviceLicense();
+      if (!result.ok || !result.state) {
+        setErrorMsg(result.message);
+        return;
+      }
+      setSuccessMsg(result.message);
+      onReleased?.(result.state, result.message);
+    } finally {
+      setReleasing(false);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F6F8FA] text-[#0F172A] flex flex-col justify-center py-6 px-4 sm:px-6 lg:px-8">
       <div className="w-full max-w-2xl mx-auto space-y-5">
-        {/* Top Navigation Back to Settings (only when not trial-blocked) */}
+        {/* Top Navigation Back to Settings (when opened from inside app) */}
         {!isBlocked && onBackToSettings && (
           <div className="flex items-center justify-between gap-3">
             <button
@@ -112,14 +141,14 @@ export default function ActivationGate({
                 </div>
                 <div>
                   <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-balance">
-                    সহজ হিসাব — অ্যাপ অ্যাক্টিভেশন
+                    সহজ হিসাব — ২০ অক্ষরের অ্যাক্টিভেশন কোড
                   </h1>
                   <p className="text-xs sm:text-sm text-emerald-50/90 mt-1">
                     {licenseState.activated
-                      ? 'এই ডিভাইসে লাইসেন্স স্থায়ীভাবে সক্রিয় রয়েছে'
+                      ? 'এই মোবাইলে আপনার কোড স্থায়ীভাবে সক্রিয় রয়েছে'
                       : isBlocked
-                      ? 'আপনার ৭ দিনের ফ্রি ট্রায়াল শেষ হয়েছে — আনলক করতে কোড দিন'
-                      : '৭ দিনের ফ্রি ট্রায়াল চলছে · যেকোনো সময় কোড দিয়ে স্থায়ী করুন'}
+                      ? 'আপনার ৭ দিনের ফ্রি ট্রায়াল শেষ হয়েছে — আনলক করতে ২০ অক্ষরের কোড দিন'
+                      : 'অ্যাক্টিভেশন কোড দিন অথবা ৭ দিন ফ্রি ট্রায়াল দিয়ে হিসাব শুরু করুন'}
                   </p>
                 </div>
               </div>
@@ -169,7 +198,7 @@ export default function ActivationGate({
                       একবার অ্যাক্টিভ করলে আজীবন ব্যবহার
                     </h2>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      একটি কোড শুধুমাত্র একটি মোবাইলে ব্যবহার করা যাবে। অ্যাক্টিভ করার পর আপনার আগের সব হিসাব, অ্যাসেট ও সেটিংস অক্ষুণ্ণ থাকবে।
+                      একটি কোড একসাথে শুধু একটি মোবাইলেই চালু থাকবে। মোবাইল বদলাতে চাইলে সেটিংস থেকে কোড লগআউট/ক্যানসেল করে নিজের ওই কোড দিয়েই অন্য মোবাইলে চালাতে পারবেন।
                     </p>
                   </div>
 
@@ -192,18 +221,57 @@ export default function ActivationGate({
               </div>
             )}
 
-            {/* Already Activated Confirmation */}
+            {/* Critical Secrecy Warning: এই কোডটি কাউকে দিবেন না */}
+            <div className="rounded-2xl bg-amber-50 border border-amber-200/90 p-4 flex items-start gap-3">
+              <ShieldAlert className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1 text-xs sm:text-sm">
+                <p className="font-bold text-amber-950">
+                  গুরুত্বপূর্ণ সতর্কতা: আপনার অ্যাক্টিভেশন কোডটি কখনোই কাউকে দিবেন না!
+                </p>
+                <p className="text-amber-800 leading-relaxed">
+                  একটি কোড একবারে একটি মোবাইলে চালু থাকলে অন্য মোবাইলে চলবে না। কেবল বর্তমান মোবাইল থেকে{' '}
+                  <strong className="text-amber-950">কোড লগআউট / ক্যানসেল</strong> করলে তবেই নিজের কোডটি দিয়ে অন্য মোবাইলে অ্যাক্টিভ করতে পারবেন।
+                </p>
+              </div>
+            </div>
+
+            {/* Already Activated Confirmation + Logout/Cancel Code Button */}
             {licenseState.activated && (
-              <div className="rounded-2xl bg-[#E7F6EE] border border-[#137C50]/30 p-5 flex items-start gap-3.5">
-                <CheckCircle2 className="w-6 h-6 text-[#137C50] shrink-0 mt-0.5" />
-                <div className="space-y-1.5">
-                  <h2 className="text-sm sm:text-base font-bold text-slate-900">
-                    অ্যাক্টিভেশন সম্পন্ন ও স্থায়ীভাবে আনলক করা আছে
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
-                    আপনার ব্যবহৃত কোড ({licenseState.maskedCode || 'যাচাইকৃত'}) এই ডিভাইসের সাথে স্থায়ীভাবে যুক্ত হয়েছে। এই কোড আর অন্য কোনো মোবাইলে কাজ করবে না এবং আপনার ডিভাইসেও পুনরায় কোড লাগবে না।
-                  </p>
+              <div className="rounded-2xl bg-[#E7F6EE] border border-[#137C50]/30 p-5 space-y-4">
+                <div className="flex items-start gap-3.5">
+                  <CheckCircle2 className="w-6 h-6 text-[#137C50] shrink-0 mt-0.5" />
+                  <div className="space-y-1.5">
+                    <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                      অ্যাক্টিভেশন সম্পন্ন ও স্থায়ীভাবে আনলক করা আছে
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                      আপনার কোড ({licenseState.maskedCode || 'যাচাইকৃত'}) এই মোবাইলে চালু রয়েছে। আপনি চাইলে নিচের বাটনে চাপ দিয়ে এই মোবাইল থেকে কোডটি লগআউট / ক্যানসেল করে নিজের অন্য মোবাইলে ব্যবহার করতে পারবেন।
+                    </p>
+                  </div>
                 </div>
+
+                {errorMsg && (
+                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-700 flex items-start gap-2.5">
+                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                    <p className="font-medium leading-relaxed">{errorMsg}</p>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={releasing}
+                  onClick={() => setReleaseConfirmOpen(true)}
+                  className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-white hover:bg-red-50 border border-red-200 text-[#DC2626] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {releasing ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <LogOut className="w-4 h-4" />
+                  )}
+                  <span>
+                    {releasing ? 'কোড লগআউট হচ্ছে...' : 'এই মোবাইল থেকে কোড লগআউট / ক্যানসেল করুন'}
+                  </span>
+                </button>
               </div>
             )}
 
@@ -257,7 +325,7 @@ export default function ActivationGate({
                   />
 
                   <p className="text-[11px] sm:text-xs text-slate-500 mt-2 leading-relaxed">
-                    প্রতিটি কোড শুধু একজনের একটি মোবাইলেই কার্যকর হবে। একবার অ্যাক্টিভ করলে এই ডিভাইসে আর কখনো কোড চাইবে না।
+                    কেনার পর এই ২০ অক্ষরের কোডটি দিয়ে অ্যাক্টিভ করলে এই ডিভাইসে আর কখনো কোড চাইবে না। কোডটি গোপন রাখুন, কাউকে দিবেন না।
                   </p>
                 </div>
 
@@ -275,18 +343,36 @@ export default function ActivationGate({
                   </div>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#137C50] hover:bg-[#0F6842] disabled:opacity-60 text-white text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
-                >
-                  {submitting ? (
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="w-5 h-5" />
+                <div className="space-y-2.5">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#137C50] hover:bg-[#0F6842] disabled:opacity-60 text-white text-sm sm:text-base font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-xs"
+                  >
+                    {submitting ? (
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ShieldCheck className="w-5 h-5" />
+                    )}
+                    <span>{submitting ? 'কোড যাচাই হচ্ছে...' : 'অ্যাপ অ্যাক্টিভ করুন'}</span>
+                  </button>
+
+                  {!isBlocked && onEnterTrial && (
+                    <button
+                      type="button"
+                      onClick={onEnterTrial}
+                      className="w-full min-h-[46px] px-5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Clock className="w-4 h-4 text-[#137C50]" />
+                      <span>
+                        {licenseState.trialEntered
+                          ? `ফ্রি ট্রায়ালে ফিরে যান (${remainingLabel})`
+                          : `৭ দিন ফ্রি ট্রায়াল দিয়ে ব্যবহার শুরু করুন (${remainingLabel})`}
+                      </span>
+                      <ArrowRight className="w-4 h-4 text-slate-500" />
+                    </button>
                   )}
-                  <span>{submitting ? 'কোড যাচাই হচ্ছে...' : 'অ্যাপ অ্যাক্টিভ করুন'}</span>
-                </button>
+                </div>
               </form>
             )}
 
@@ -369,6 +455,17 @@ export default function ActivationGate({
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={releaseConfirmOpen}
+        title="কোড লগআউট / ক্যানসেল করবেন?"
+        description="এই মোবাইল থেকে কোডটি লগআউট করলে কোডটি মুক্ত হয়ে যাবে এবং আপনি আপনার ওই কোড দিয়েই অন্য মোবাইলে বা এখানে আবার অ্যাক্টিভ করতে পারবেন। আপনার সব হিসাব-নিকাশ নিরাপদ থাকবে।"
+        confirmLabel="হ্যাঁ, কোড লগআউট করুন"
+        cancelLabel="বাতিল"
+        destructive
+        onConfirm={() => void handleReleaseCode()}
+        onCancel={() => setReleaseConfirmOpen(false)}
+      />
     </div>
   );
 }

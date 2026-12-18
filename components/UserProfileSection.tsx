@@ -39,6 +39,7 @@ interface UserProfileSectionProps {
   onToast: (msg: string) => void;
   onNavigateToDrive?: () => void;
   onNameActivated?: (name: string) => void;
+  onLogout?: () => void;
   variant?: 'top' | 'settings';
 }
 
@@ -46,6 +47,7 @@ export default function UserProfileSection({
   onToast,
   onNavigateToDrive,
   onNameActivated,
+  onLogout,
   variant = 'top',
 }: UserProfileSectionProps) {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
@@ -71,7 +73,7 @@ export default function UserProfileSection({
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [autoLoginBlockedTip, setAutoLoginBlockedTip] = useState(false);
 
-  // Subscribe to auth state (auto-login enabled)
+  // Subscribe to auth state (manual email login preferred)
   useEffect(() => {
     const unsubscribe = subscribeToAuth(
       (user) => {
@@ -86,7 +88,7 @@ export default function UserProfileSection({
           }
         }
       },
-      { autoLogin: true }
+      { autoLogin: false }
     );
     return () => unsubscribe();
   }, []);
@@ -213,10 +215,13 @@ export default function UserProfileSection({
   const handleLogout = async () => {
     try {
       await logoutUser();
-      onToast('সফলভাবে লগআউট করা হয়েছে। এখন আপনি অতিথি মোডে আছেন।');
-      setMode('activate');
+      onToast('সফলভাবে লগআউট করা হয়েছে।');
+      setMode('login');
       setErrorMsg(null);
       setSuccessMsg(null);
+      if (onLogout) {
+        onLogout();
+      }
     } catch (err: any) {
       onToast('লগআউট ব্যর্থ হয়েছে: ' + (err?.message || ''));
     }

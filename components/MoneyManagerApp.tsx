@@ -14,14 +14,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  Cloud,
   Database,
   Download,
   Home,
   KeyRound,
   Landmark,
   ListOrdered,
-  LogIn,
+  LogOut,
   Minus,
   Pencil,
   Plus,
@@ -29,6 +28,7 @@ import {
   RotateCcw,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
   Tags,
@@ -36,32 +36,30 @@ import {
   TrendingDown,
   TrendingUp,
   Upload,
-  UserCheck,
   Wallet,
 } from 'lucide-react';
 import { AnimatePresence } from 'motion/react';
 import ActivationGate from '@/components/ActivationGate';
+import ActivationSuccessModal from '@/components/ActivationSuccessModal';
 import AppShareSection from '@/components/AppShareSection';
 import CashflowChart, { ChartGranularity } from '@/components/CashflowChart';
 import CategoryManager from '@/components/CategoryManager';
 import ConfirmDialog from '@/components/ConfirmDialog';
-import GoogleDriveSync from '@/components/GoogleDriveSync';
 import HisabCalculatorModal, { CalculatorTab } from '@/components/HisabCalculatorModal';
 import MonthlyArchiveManager from '@/components/MonthlyArchiveManager';
 import MyAssetSection from '@/components/MyAssetSection';
 import PWAInstallButton from '@/components/PWAInstallButton';
 import TransactionModal from '@/components/TransactionModal';
-import UserProfileSection from '@/components/UserProfileSection';
-import { subscribeToAuth } from '@/lib/firebaseAuth';
 import {
   formatRemainingTrialBengali,
   getServerLicenseSnapshot,
   getTrialProgressInfo,
   loadLicenseSnapshot,
+  markTrialEntered,
+  releaseCurrentDeviceLicense,
   subscribeLicense,
   syncLicenseWithServer,
 } from '@/lib/licenseClient';
-import type { User } from 'firebase/auth';
 import {
   CADENCE_OPTIONS,
   Cadence,
@@ -121,7 +119,6 @@ type NavSection =
   | 'categories'
   | 'settings-budget'
   | 'settings-monthly'
-  | 'settings-drive'
   | 'settings-backup'
   | 'settings-reset';
 
@@ -217,22 +214,12 @@ export default function MoneyManagerApp() {
     getServerLicenseSnapshot
   );
   const [showActivationPage, setShowActivationPage] = useState(false);
+  const [activationSuccessPopupOpen, setActivationSuccessPopupOpen] = useState(false);
+  const [releaseLicenseConfirmOpen, setReleaseLicenseConfirmOpen] = useState(false);
+  const [releasingLicense, setReleasingLicense] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() =>
     typeof window !== 'undefined' ? Date.now() : 0
   );
-
-  // Firebase Auth user state (with automatic persistent login)
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-
-  useEffect(() => {
-    const unsub = subscribeToAuth(
-      (u) => {
-        setCurrentUser(u);
-      },
-      { autoLogin: true }
-    );
-    return () => unsub();
-  }, []);
 
   useEffect(() => {
     void syncLicenseWithServer().then(() => {
@@ -584,6 +571,14 @@ export default function MoneyManagerApp() {
     }
   };
 
+  const handleSaveAssets = (nextAssets: AssetAccount[]) => {
+    saveStoredAssets(nextAssets);
+  };
+
+  const handleSaveCustomChannels = (nextChannels: CustomAssetChannel[]) => {
+    saveStoredAssetChannels(nextChannels);
+  };
+
   const totalAssets = useMemo(
     () => assets.reduce((sum, item) => sum + Math.max(0, Number(item.balance) || 0), 0),
     [assets]
@@ -757,7 +752,6 @@ export default function MoneyManagerApp() {
     settings: 'সেটিংস ও বাজেট',
     categories: 'খাত / ক্যাটাগরি ব্যবস্থাপনা',
     'settings-monthly': 'মাস শেষ ও সংরক্ষিত হিসাব',
-    'settings-drive': 'গুগল ড্রাইভ ও সিঙ্ক',
     'settings-budget': 'হিসাব ও বাজেট সেটিংস',
     'settings-backup': 'ডেটা ব্যাকআপ ও পুনরুদ্ধার',
     'settings-reset': 'সব হিসাব মুছে ফেলুন',
@@ -767,7 +761,6 @@ export default function MoneyManagerApp() {
     activeNav === 'settings' ||
     activeNav === 'categories' ||
     activeNav === 'settings-monthly' ||
-    activeNav === 'settings-drive' ||
     activeNav === 'settings-budget' ||
     activeNav === 'settings-backup' ||
     activeNav === 'settings-reset';
@@ -903,6 +896,22 @@ export default function MoneyManagerApp() {
     </div>
   );
 
+  const handleReleaseLicenseFromSettings = async () => {
+    setReleaseLicenseConfirmOpen(false);
+    setReleasingLicense(true);
+    try {
+      const result = await releaseCurrentDeviceLicense();
+      if (!result.ok) {
+        showToast(result.message);
+        return;
+      }
+      setShowActivationPage(true);
+      showToast(result.message);
+    } finally {
+      setReleasingLicense(false);
+    }
+  };
+
   if (!isMounted) {
     return (
       <div className="min-h-screen bg-[#F6F8FA] flex items-center justify-center p-4">
@@ -919,8 +928,10 @@ export default function MoneyManagerApp() {
   const trialInfo = getTrialProgressInfo(licenseState, nowMs);
   const isTrialBlocked = !licenseState.activated && trialInfo.expired;
   const trialRemainingText = formatRemainingTrialBengali(trialInfo.remainingMs, useBn);
+  const shouldShowActivationFirst =
+    isTrialBlocked || showActivationPage || (!licenseState.activated && !licenseState.trialEntered);
 
-  if (isTrialBlocked || showActivationPage) {
+  if (shouldShowActivationFirst) {
     return (
       <ActivationGate
         licenseState={licenseState}
@@ -928,16 +939,30 @@ export default function MoneyManagerApp() {
         isBlocked={isTrialBlocked}
         useBengaliDigits={useBn}
         savedTransactionCount={transactions.length}
+        onEnterTrial={
+          !isTrialBlocked
+            ? () => {
+                markTrialEntered();
+                setShowActivationPage(false);
+                showToast('৭ দিনের ফ্রি ট্রায়াল চালু হয়েছে');
+              }
+            : undefined
+        }
         onBackToSettings={
-          isTrialBlocked
-            ? undefined
-            : () => {
+          !isTrialBlocked && (licenseState.activated || licenseState.trialEntered) && showActivationPage
+            ? () => {
                 setShowActivationPage(false);
                 setActiveNav('settings');
               }
+            : undefined
         }
         onActivated={(_, message) => {
           setShowActivationPage(false);
+          setActivationSuccessPopupOpen(true);
+          showToast(message);
+        }}
+        onReleased={(_, message) => {
+          setShowActivationPage(true);
           showToast(message);
         }}
       />
@@ -1007,49 +1032,6 @@ export default function MoneyManagerApp() {
 
           <button
             type="button"
-            onClick={() => setActiveNav('settings')}
-            className="w-full p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/80 hover:bg-slate-100 flex items-center gap-2.5 text-left transition-colors cursor-pointer"
-          >
-            {currentUser ? (
-              <>
-                <div className="w-8 h-8 rounded-lg bg-[#137C50] text-white flex items-center justify-center font-bold text-xs shrink-0">
-                  {currentUser.displayName
-                    ? currentUser.displayName[0].toUpperCase()
-                    : currentUser.email
-                    ? currentUser.email[0].toUpperCase()
-                    : '✓'}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-slate-900 truncate">
-                    {currentUser.displayName ||
-                      currentUser.email?.split('@')[0] ||
-                      (currentUser.isAnonymous ? 'অটো লগইন' : 'ব্যবহারকারী')}
-                  </p>
-                  <p className="text-[10px] text-emerald-600 truncate flex items-center gap-1 font-medium">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-                    {currentUser.isAnonymous ? 'অটো লগইন সক্রিয়' : 'লগইন সক্রিয় (সেটিংস)'}
-                  </p>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-[#137C50] border border-[#137C50]/20 flex items-center justify-center font-bold text-xs shrink-0">
-                  <LogIn className="w-4 h-4 text-[#137C50]" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-slate-800 truncate">
-                    ইমেইল লগইন / একাউন্ট
-                  </p>
-                  <p className="text-[10px] text-slate-500 truncate">
-                    সেটিংসে অ্যাকাউন্ট পরিচালনা
-                  </p>
-                </div>
-              </>
-            )}
-          </button>
-
-          <button
-            type="button"
             onClick={() => setShowActivationPage(true)}
             className="w-full p-2.5 rounded-xl border border-[#137C50]/25 bg-[#E7F6EE]/60 hover:bg-[#E7F6EE] flex items-center gap-2.5 text-left transition-colors cursor-pointer"
           >
@@ -1114,42 +1096,6 @@ export default function MoneyManagerApp() {
             </button>
 
             <PWAInstallButton variant="header" onToast={showToast} />
-
-            <button
-              type="button"
-              onClick={() => setActiveNav('settings')}
-              title={
-                currentUser
-                  ? `লগইন আছেন: ${
-                      currentUser.email ||
-                      (currentUser.isAnonymous ? 'অটো লগইন সক্রিয়' : 'ব্যবহারকারী')
-                    }`
-                  : 'লগইন করুন / সেটিংস'
-              }
-              className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer shadow-2xs"
-            >
-              {currentUser ? (
-                <>
-                  <span className="w-5 h-5 rounded-lg bg-[#137C50] text-white flex items-center justify-center font-bold text-[10px] shrink-0">
-                    {currentUser.displayName
-                      ? currentUser.displayName[0].toUpperCase()
-                      : currentUser.email
-                      ? currentUser.email[0].toUpperCase()
-                      : '✓'}
-                  </span>
-                  <span className="max-w-[70px] sm:max-w-[130px] truncate hidden sm:inline text-slate-800">
-                    {currentUser.displayName ||
-                      currentUser.email?.split('@')[0] ||
-                      (currentUser.isAnonymous ? 'অটো লগইন' : 'সক্রিয়')}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <LogIn className="w-3.5 h-3.5 text-[#137C50]" />
-                  <span className="text-slate-800">লগইন</span>
-                </>
-              )}
-            </button>
 
             <button
               type="button"
@@ -1902,8 +1848,8 @@ export default function MoneyManagerApp() {
                 assets={assets}
                 customChannels={customAssetChannels}
                 useBengaliDigits={useBn}
-                onSaveAssets={saveStoredAssets}
-                onSaveCustomChannels={saveStoredAssetChannels}
+                onSaveAssets={handleSaveAssets}
+                onSaveCustomChannels={handleSaveCustomChannels}
                 onToast={showToast}
               />
             </section>
@@ -1937,20 +1883,44 @@ export default function MoneyManagerApp() {
                       </h2>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                         {licenseState.activated
-                          ? `কোড (${licenseState.maskedCode || 'যাচাইকৃত'}) এই ডিভাইসে স্থায়ীভাবে যুক্ত আছে। আর কখনো কোড লাগবে না।`
+                          ? `কোড (${licenseState.maskedCode || 'যাচাইকৃত'}) এই মোবাইলে চালু রয়েছে। অন্য মোবাইলে নিতে চাইলে নিচের লগআউট/ক্যানসেল বাটন ব্যবহার করুন।`
                           : `বাকি সময়: ${trialRemainingText} · ৫০% ছাড়ে মাত্র ৳২৫০ টাকায় স্থায়ী কোড নিয়ে আনলক করুন।`}
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setShowActivationPage(true)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#137C50] hover:bg-[#0F6842] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <KeyRound className="w-4 h-4 shrink-0" />
-                    <span>লগইন / অ্যাক্টিভেশন পেজে যান</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setShowActivationPage(true)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-[#137C50] hover:bg-[#0F6842] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <KeyRound className="w-4 h-4 shrink-0" />
+                      <span>{licenseState.activated ? 'কোড পেজে যান' : 'অ্যাক্টিভেশন কোড দিন'}</span>
+                    </button>
+
+                    {licenseState.activated && (
+                      <button
+                        type="button"
+                        disabled={releasingLicense}
+                        onClick={() => setReleaseLicenseConfirmOpen(true)}
+                        className="min-h-[44px] px-4 py-2 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100/80 text-[#DC2626] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                      >
+                        <LogOut className="w-4 h-4 shrink-0" />
+                        <span>
+                          {releasingLicense ? 'লগআউট হচ্ছে...' : 'কোড লগআউট / ক্যানসেল'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Anti-share notice */}
+                <div className="rounded-xl bg-amber-50 border border-amber-200/80 px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-900 font-medium">
+                  <ShieldAlert className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>
+                    সতর্কতা: আপনার অ্যাক্টিভেশন কোডটি কখনোই কাউকে দিবেন না। কোড লগআউট না করলে অন্য মোবাইলে চলবে না।
+                  </span>
                 </div>
 
                 {!licenseState.activated && (
@@ -1970,21 +1940,6 @@ export default function MoneyManagerApp() {
 
               {/* App Share Card (সুন্দর শেয়ার বাটন ও শেয়ার প্যানেল) */}
               <AppShareSection onToast={showToast} />
-
-              {/* Profile & Account Section with Logout Button (খালি সেটিংস এর ভেতরে থাকবে) */}
-              <UserProfileSection
-                variant="settings"
-                onToast={showToast}
-                onNavigateToDrive={() => setActiveNav('settings-drive')}
-                onNameActivated={(name) => {
-                  if (name && (!settings.accountTitle || settings.accountTitle === 'সহজ হিসাব')) {
-                    updateSettings({
-                      ...settings,
-                      accountTitle: `${name} এর হিসাব`,
-                    });
-                  }
-                }}
-              />
 
               <PWAInstallButton variant="card" onToast={showToast} />
 
@@ -2009,31 +1964,6 @@ export default function MoneyManagerApp() {
                         0
                       )}
                       টি খাত · সেক্টর ও খাত এডিট করুন
-                    </p>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
-              </button>
-
-
-
-              <button
-                type="button"
-                onClick={() => setActiveNav('settings-drive')}
-                className="w-full min-h-[74px] bg-white border border-slate-200/90 hover:border-[#137C50]/40 hover:bg-slate-50/70 rounded-2xl p-4 sm:px-5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-[#E7F6EE] text-[#137C50] flex items-center justify-center shrink-0">
-                    <Cloud className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                      গুগল ড্রাইভ ও সিঙ্ক (ঐচ্ছিক)
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5 truncate">
-                      {currentUser
-                        ? `${currentUser.email} অ্যাকাউন্টের সাথে ড্রাইভ সিঙ্ক`
-                        : 'জিমেইল দিয়ে লগইন করে ড্রাইভে সেভ রাখুন বা অন্যকে হিসাব পাঠান'}
                     </p>
                   </div>
                 </div>
@@ -2131,33 +2061,6 @@ export default function MoneyManagerApp() {
           )}
 
 
-
-          {/* ==================== DEDICATED GOOGLE DRIVE SYNC PAGE ==================== */}
-          {activeNav === 'settings-drive' && (
-            <section className="max-w-3xl space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setActiveNav('settings')}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  সেটিংসে ফিরুন
-                </button>
-              </div>
-
-              <GoogleDriveSync
-                settings={settings}
-                transactions={transactions}
-                archives={archives}
-                assets={assets}
-                assetChannels={customAssetChannels}
-                useBengaliDigits={useBn}
-                onRestoreAll={handleRestoreAll}
-                onToast={showToast}
-              />
-            </section>
-          )}
 
           {/* ==================== DEDICATED MONTH-END & ARCHIVES PAGE ==================== */}
           {activeNav === 'settings-monthly' && (
@@ -2392,15 +2295,6 @@ export default function MoneyManagerApp() {
                 </button>
               </div>
 
-              {/* Google Drive Cloud Sync */}
-              <GoogleDriveSync
-                settings={settings}
-                transactions={transactions}
-                archives={archives}
-                onRestoreAll={handleRestoreAll}
-                onToast={showToast}
-                useBengaliDigits={useBn}
-              />
 
               <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 space-y-4">
                 <div>
@@ -2601,6 +2495,22 @@ export default function MoneyManagerApp() {
         confirmLabel="সব মুছে ফেলুন"
         onConfirm={handleClearAllData}
         onCancel={() => setClearConfirmOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={releaseLicenseConfirmOpen}
+        title="কোড লগআউট / ক্যানসেল করবেন?"
+        description="এই মোবাইল থেকে কোডটি লগআউট করলে কোডটি মুক্ত হয়ে যাবে এবং আপনি নিজের ওই কোড দিয়েই অন্য মোবাইলে বা এখানে পুনরায় অ্যাক্টিভ করতে পারবেন। আপনার সংরক্ষিত কোনো হিসাব মুছবে না।"
+        confirmLabel="হ্যাঁ, কোড লগআউট করুন"
+        cancelLabel="বাতিল"
+        onConfirm={() => void handleReleaseLicenseFromSettings()}
+        onCancel={() => setReleaseLicenseConfirmOpen(false)}
+      />
+
+      <ActivationSuccessModal
+        open={activationSuccessPopupOpen}
+        maskedCode={licenseState.maskedCode}
+        onClose={() => setActivationSuccessPopupOpen(false)}
       />
 
       <AnimatePresence>

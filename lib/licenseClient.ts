@@ -29,6 +29,7 @@ export interface ClientLicenseState {
   activatedAt: number | null;
   trialStartedAt: number;
   trialExpiresAt: number;
+  trialEntered: boolean;
   lastSyncedAt: number | null;
 }
 
@@ -39,6 +40,7 @@ const SERVER_LICENSE_SNAPSHOT: ClientLicenseState = {
   activatedAt: null,
   trialStartedAt: 0,
   trialExpiresAt: 0,
+  trialEntered: false,
   lastSyncedAt: null,
 };
 
@@ -179,6 +181,7 @@ export function loadLicenseSnapshot(): ClientLicenseState {
         activatedAt: typeof parsed.activatedAt === 'number' ? parsed.activatedAt : null,
         trialStartedAt: validStart,
         trialExpiresAt: validExpires,
+        trialEntered: Boolean(parsed.trialEntered),
         lastSyncedAt: typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : null,
       };
       cachedLicenseSnapshot = normalized;
@@ -195,6 +198,7 @@ export function loadLicenseSnapshot(): ClientLicenseState {
     activatedAt: null,
     trialStartedAt: now,
     trialExpiresAt: now + TRIAL_DURATION_MS,
+    trialEntered: false,
     lastSyncedAt: null,
   };
 
@@ -205,6 +209,15 @@ export function loadLicenseSnapshot(): ClientLicenseState {
   }
   cachedLicenseSnapshot = initial;
   return initial;
+}
+
+export function markTrialEntered(): ClientLicenseState {
+  const current = loadLicenseSnapshot();
+  if (current.trialEntered) return current;
+  return saveLicenseState({
+    ...current,
+    trialEntered: true,
+  });
 }
 
 export async function syncLicenseWithServer(): Promise<ClientLicenseState> {
@@ -231,15 +244,17 @@ export async function syncLicenseWithServer(): Promise<ClientLicenseState> {
       trialExpiresAt?: number;
     };
 
+    const serverActivated = Boolean(data.activated);
     const next: ClientLicenseState = {
       deviceId: current.deviceId,
-      activated: Boolean(data.activated) || current.activated,
-      maskedCode: data.maskedCode ?? current.maskedCode,
-      activatedAt: data.activatedAt ?? current.activatedAt,
+      activated: serverActivated,
+      maskedCode: serverActivated ? (data.maskedCode ?? current.maskedCode) : null,
+      activatedAt: serverActivated ? (data.activatedAt ?? current.activatedAt) : null,
       trialStartedAt:
         typeof data.trialStartedAt === 'number' ? data.trialStartedAt : current.trialStartedAt,
       trialExpiresAt:
         typeof data.trialExpiresAt === 'number' ? data.trialExpiresAt : current.trialExpiresAt,
+      trialEntered: current.trialEntered,
       lastSyncedAt: Date.now(),
     };
 
@@ -312,6 +327,7 @@ export async function submitActivationCode(rawCode: string): Promise<ActivateAtt
         typeof data.trialStartedAt === 'number' ? data.trialStartedAt : current.trialStartedAt,
       trialExpiresAt:
         typeof data.trialExpiresAt === 'number' ? data.trialExpiresAt : current.trialExpiresAt,
+      trialEntered: true,
       lastSyncedAt: Date.now(),
     });
 
@@ -327,6 +343,69 @@ export async function submitActivationCode(rawCode: string): Promise<ActivateAtt
       ok: false,
       message:
         'অ্যাক্টিভেশন যাচাই করতে ইন্টারনেট সংযোগ প্রয়োজন। নেটওয়ার্ক চালু করে আবার চেষ্টা করুন।',
+    };
+  }
+}
+
+export async function releaseCurrentDeviceLicense(): Promise<ActivateAttemptResult> {
+  const current = loadLicenseSnapshot();
+  if (!current.deviceId) {
+    return {
+      ok: false,
+      message: 'ডিভাইস শনাক্ত করা যায়নি। অনুগ্রহ করে পেজটি রিলোড করুন।',
+    };
+  }
+
+  try {
+    const res = await fetch('/api/license/release', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: current.deviceId,
+      }),
+      cache: 'no-store',
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      trialStartedAt?: number;
+      trialExpiresAt?: number;
+      message?: string;
+    };
+
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        message:
+          data.message ||
+          'কোডটি লগআউট/ক্যানসেল করা যায়নি। ইন্টারনেট সংযোগ যাচাই করে আবার চেষ্টা করুন।',
+      };
+    }
+
+    const next = saveLicenseState({
+      deviceId: current.deviceId,
+      activated: false,
+      maskedCode: null,
+      activatedAt: null,
+      trialStartedAt:
+        typeof data.trialStartedAt === 'number' ? data.trialStartedAt : current.trialStartedAt,
+      trialExpiresAt:
+        typeof data.trialExpiresAt === 'number' ? data.trialExpiresAt : current.trialExpiresAt,
+      trialEntered: false,
+      lastSyncedAt: Date.now(),
+    });
+
+    return {
+      ok: true,
+      message:
+        'এই মোবাইল থেকে কোডটি লগআউট/ক্যানসেল করা হয়েছে। এখন আপনার কোডটি অন্য মোবাইলে বা এখানে পুনরায় ব্যবহার করতে পারবেন।',
+      state: next,
+    };
+  } catch {
+    return {
+      ok: false,
+      message:
+        'কোডটি লগআউট/ক্যানসেল করে অন্য মোবাইলের জন্য মুক্ত করতে ইন্টারনেট সংযোগ প্রয়োজন।',
     };
   }
 }
