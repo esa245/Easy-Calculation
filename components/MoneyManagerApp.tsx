@@ -10,6 +10,7 @@ import {
   CalendarCheck,
   CalendarDays,
   CalendarRange,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -20,7 +21,6 @@ import {
   KeyRound,
   Landmark,
   ListOrdered,
-  Lock,
   LogOut,
   Minus,
   Pencil,
@@ -126,6 +126,26 @@ type NavSection =
   | 'settings-admin'
   | 'settings-reset';
 
+const BRAND_FALLBACK_NAME = 'সহজ হিসাব';
+
+function getBrandInitial(name: string): string {
+  const cleaned = (name || '').trim();
+  if (!cleaned) return 'স';
+  try {
+    if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+      const segmenter = new Intl.Segmenter('bn', { granularity: 'grapheme' });
+      const first = segmenter.segment(cleaned)[Symbol.iterator]().next();
+      if (first && first.value?.segment) {
+        return first.value.segment.toUpperCase();
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  const chars = Array.from(cleaned);
+  return (chars[0] || 'স').toUpperCase();
+}
+
 export default function MoneyManagerApp() {
   const transactions = useSyncExternalStore(
     subscribeLedger,
@@ -221,9 +241,47 @@ export default function MoneyManagerApp() {
   const [activationSuccessPopupOpen, setActivationSuccessPopupOpen] = useState(false);
   const [releaseLicenseConfirmOpen, setReleaseLicenseConfirmOpen] = useState(false);
   const [releasingLicense, setReleasingLicense] = useState(false);
+  const [businessNameInput, setBusinessNameInput] = useState<string | null>(null);
+  const logoTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
   const [nowMs, setNowMs] = useState<number>(() =>
     typeof window !== 'undefined' ? Date.now() : 0
   );
+
+  const brandName = (settings.accountTitle || '').trim() || BRAND_FALLBACK_NAME;
+  const brandInitial = getBrandInitial(brandName);
+  const currentBusinessInput = businessNameInput ?? settings.accountTitle ?? '';
+
+  const handleSecretLogoTap = () => {
+    const now = Date.now();
+    if (now - logoTapRef.current.lastTs > 2500) {
+      logoTapRef.current = { count: 1, lastTs: now };
+      return;
+    }
+    const nextCount = logoTapRef.current.count + 1;
+    logoTapRef.current = { count: nextCount, lastTs: now };
+    if (nextCount >= 3) {
+      logoTapRef.current = { count: 0, lastTs: 0 };
+      setActiveNav('settings-admin');
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('admin') === '1') {
+        const t = setTimeout(() => setActiveNav('settings-admin'), 0);
+        return () => clearTimeout(t);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = brandName;
+  }, [brandName]);
 
   useEffect(() => {
     captureReferralCodeFromUrl();
@@ -946,6 +1004,13 @@ export default function MoneyManagerApp() {
         isBlocked={isTrialBlocked}
         useBengaliDigits={useBn}
         savedTransactionCount={transactions.length}
+        defaultBusinessName={settings.accountTitle !== 'আমার হিসাব খাতা' ? settings.accountTitle : ''}
+        onBusinessNameSet={(name) => {
+          const clean = name.trim().slice(0, 60);
+          if (clean) {
+            updateSettings({ ...settings, accountTitle: clean });
+          }
+        }}
         onEnterTrial={
           !isTrialBlocked
             ? () => {
@@ -981,11 +1046,16 @@ export default function MoneyManagerApp() {
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[260px] lg:fixed lg:inset-y-0 bg-white border-r border-slate-200/90 z-30 no-print">
         <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-100">
-          <div className="w-9 h-9 rounded-xl bg-[#E7F6EE] text-[#137C50] flex items-center justify-center font-bold text-lg shrink-0">
-            ৳
-          </div>
+          <button
+            type="button"
+            onClick={handleSecretLogoTap}
+            aria-label={brandName}
+            className="w-9 h-9 rounded-xl bg-[#137C50] text-white flex items-center justify-center font-extrabold text-lg shrink-0 select-none cursor-pointer shadow-2xs"
+          >
+            {brandInitial}
+          </button>
           <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap truncate">
-            সহজ হিসাব
+            {brandName}
           </span>
         </div>
 
@@ -1078,11 +1148,16 @@ export default function MoneyManagerApp() {
         {/* Top Header Bar */}
         <header className="sticky top-0 z-20 h-12 lg:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/90 px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-2.5 min-w-0">
-            <span className="lg:hidden w-8 h-8 rounded-lg bg-[#E7F6EE] text-[#137C50] flex items-center justify-center font-bold text-base shrink-0">
-              ৳
-            </span>
+            <button
+              type="button"
+              onClick={handleSecretLogoTap}
+              aria-label={brandName}
+              className="lg:hidden w-8 h-8 rounded-lg bg-[#137C50] text-white flex items-center justify-center font-extrabold text-base shrink-0 select-none cursor-pointer shadow-2xs"
+            >
+              {brandInitial}
+            </button>
             <h1 className="text-base lg:text-lg font-bold text-slate-900 whitespace-nowrap truncate">
-              <span className="lg:hidden">সহজ হিসাব</span>
+              <span className="lg:hidden">{brandName}</span>
               <span className="hidden lg:inline">{navTitleMap[activeNav]}</span>
             </h1>
           </div>
@@ -1117,7 +1192,7 @@ export default function MoneyManagerApp() {
 
         {/* Print Header */}
         <div className="hidden print-only px-8 pt-6 pb-4 border-b border-slate-300">
-          <h1 className="text-xl font-bold">{settings.accountTitle} — সহজ হিসাব</h1>
+          <h1 className="text-xl font-bold">{brandName}</h1>
           <p className="text-xs text-slate-600 mt-1">
             প্রিন্টের তারিখ: {todayISO ? formatBengaliDate(todayISO, useBn) : '—'}
           </p>
@@ -1865,6 +1940,59 @@ export default function MoneyManagerApp() {
           {/* ==================== SETTINGS MENU (UNIFORM ICON CARDS) ==================== */}
           {activeNav === 'settings' && (
             <section className="max-w-3xl space-y-4">
+              {/* Business Name & Dynamic Letter Logo Card */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = currentBusinessInput.trim();
+                  if (!trimmed) {
+                    showToast('দয়া করে আপনার ব্যবসার নাম লিখুন');
+                    return;
+                  }
+                  const updated: LedgerSettings = {
+                    ...settings,
+                    accountTitle: trimmed.slice(0, 60),
+                  };
+                  updateSettings(updated);
+                  setBusinessNameInput(null);
+                  showToast('ব্যবসার নাম ও লোগো সেভ করা হয়েছে!');
+                }}
+                className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-2xs"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-12 h-12 rounded-2xl bg-[#137C50] text-white flex items-center justify-center font-extrabold text-2xl shrink-0 shadow-xs select-none">
+                    {getBrandInitial(currentBusinessInput || brandName)}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-bold text-slate-900">
+                      ব্যবসার নাম ও লোগো
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                      যে নাম লিখবেন, তার প্রথম অক্ষরই সাইটের লোগো এবং পুরো নামটি শিরোনাম হিসেবে সেট হবে।
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    id="settings-business-name"
+                    type="text"
+                    maxLength={60}
+                    value={currentBusinessInput}
+                    onChange={(e) => setBusinessNameInput(e.target.value)}
+                    placeholder="যেমন: রহিমের দোকান"
+                    className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 focus:border-[#137C50] text-sm font-medium text-slate-900 outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="min-h-[44px] px-5 py-2 rounded-xl bg-[#137C50] hover:bg-[#0F6842] text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Check className="w-4 h-4" />
+                    <span>নাম ও লোগো সেভ</span>
+                  </button>
+                </div>
+              </form>
+
               {/* App License & 7-Day Trial Status Card */}
               <div className="bg-white border-2 border-[#137C50]/30 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-2xs">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
@@ -1944,28 +2072,6 @@ export default function MoneyManagerApp() {
                   </div>
                 )}
               </div>
-
-              {/* Simple Admin Panel Entry Card in Settings */}
-              <button
-                type="button"
-                onClick={() => setActiveNav('settings-admin')}
-                className="w-full min-h-[74px] bg-white border border-slate-200/90 hover:border-slate-400 hover:bg-slate-50/70 rounded-2xl p-4 sm:px-5 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-11 h-11 rounded-xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-                    <Lock className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                      অ্যাডমিন প্যানেল
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5 truncate">
-                      রেফার পেমেন্ট (বিকাশ/নগদ) অনুমোদন ও যোগাযোগের তথ্য পরিবর্তন
-                    </p>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
-              </button>
 
               <PWAInstallButton variant="card" onToast={showToast} />
 
@@ -2089,6 +2195,7 @@ export default function MoneyManagerApp() {
                 referral={licenseState.referral}
                 useBengaliDigits={useBn}
                 onToast={showToast}
+                onSecretAdminTrigger={() => setActiveNav('settings-admin')}
               />
             </section>
           )}

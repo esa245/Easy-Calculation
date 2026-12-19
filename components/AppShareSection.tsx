@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpRight,
@@ -33,13 +33,30 @@ interface AppShareSectionProps {
   referral: ClientReferralSummary;
   useBengaliDigits: boolean;
   onToast: (msg: string) => void;
+  onSecretAdminTrigger?: () => void;
 }
 
 export default function AppShareSection({
   referral,
   useBengaliDigits,
   onToast,
+  onSecretAdminTrigger,
 }: AppShareSectionProps) {
+  const logoTapRef = useRef<{ count: number; lastTs: number }>({ count: 0, lastTs: 0 });
+  const handleSecretRefLogoTap = () => {
+    if (!onSecretAdminTrigger) return;
+    const now = Date.now();
+    if (now - logoTapRef.current.lastTs > 2500) {
+      logoTapRef.current = { count: 1, lastTs: now };
+      return;
+    }
+    const next = logoTapRef.current.count + 1;
+    logoTapRef.current = { count: next, lastTs: now };
+    if (next >= 3) {
+      logoTapRef.current = { count: 0, lastTs: 0 };
+      onSecretAdminTrigger();
+    }
+  };
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -197,9 +214,14 @@ export default function AppShareSection({
         {/* Header & Share CTA */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
           <div className="flex items-start gap-3.5 min-w-0">
-            <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#137C50] to-[#0E5C3B] text-white flex items-center justify-center shadow-xs shrink-0 ring-4 ring-[#137C50]/10">
+            <button
+              type="button"
+              onClick={handleSecretRefLogoTap}
+              aria-label="রেফার"
+              className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#137C50] to-[#0E5C3B] text-white flex items-center justify-center shadow-xs shrink-0 ring-4 ring-[#137C50]/10 cursor-pointer select-none"
+            >
               <Gift className="w-6 h-6" />
-            </div>
+            </button>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm sm:text-base font-bold text-slate-900">

@@ -29,6 +29,7 @@ import {
   getTrialProgressInfo,
   releaseCurrentDeviceLicense,
   submitActivationCode,
+  syncUserBasicProfileToServer,
 } from '@/lib/licenseClient';
 
 interface ActivationGateProps {
@@ -37,6 +38,8 @@ interface ActivationGateProps {
   isBlocked: boolean;
   useBengaliDigits: boolean;
   savedTransactionCount: number;
+  defaultBusinessName?: string;
+  onBusinessNameSet?: (name: string) => void;
   onEnterTrial?: () => void;
   onBackToSettings?: () => void;
   onActivated: (nextState: ClientLicenseState, message: string) => void;
@@ -49,11 +52,15 @@ export default function ActivationGate({
   isBlocked,
   useBengaliDigits,
   savedTransactionCount,
+  defaultBusinessName,
+  onBusinessNameSet,
   onEnterTrial,
   onBackToSettings,
   onActivated,
   onReleased,
 }: ActivationGateProps) {
+  const [ownerNameInput, setOwnerNameInput] = useState('');
+  const [businessNameInput, setBusinessNameInput] = useState(() => defaultBusinessName || '');
   const [codeInput, setCodeInput] = useState('');
   const [referralInput, setReferralInput] = useState(() => getSavedPendingReferralCode() ?? '');
   const [submitting, setSubmitting] = useState(false);
@@ -82,10 +89,18 @@ export default function ActivationGate({
 
     setSubmitting(true);
     try {
-      const result = await submitActivationCode(codeInput, referralInput);
+      const cleanOwner = ownerNameInput.trim();
+      const cleanBusiness = businessNameInput.trim();
+      const result = await submitActivationCode(codeInput, referralInput, {
+        ownerName: cleanOwner,
+        businessName: cleanBusiness,
+      });
       if (!result.ok || !result.state) {
         setErrorMsg(result.message);
         return;
+      }
+      if (cleanBusiness) {
+        onBusinessNameSet?.(cleanBusiness);
       }
       setSuccessMsg(result.message);
       setCodeInput('');
@@ -93,6 +108,22 @@ export default function ActivationGate({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleEnterTrialClick = () => {
+    const cleanOwner = ownerNameInput.trim();
+    const cleanBusiness = businessNameInput.trim();
+    if (cleanBusiness) {
+      onBusinessNameSet?.(cleanBusiness);
+    }
+    if (cleanOwner || cleanBusiness || referralInput.trim()) {
+      void syncUserBasicProfileToServer({
+        ownerName: cleanOwner,
+        businessName: cleanBusiness,
+        referredByCode: referralInput,
+      });
+    }
+    onEnterTrial?.();
   };
 
   const handleReleaseCode = async () => {
@@ -295,6 +326,80 @@ export default function ActivationGate({
             {/* Activation Code Form */}
             {!licenseState.activated && (
               <form onSubmit={handleSubmit} className="space-y-4">
+                {/* 1. Name & 2. Business Name */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="activation-owner-name"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      আপনার নাম
+                    </label>
+                    <input
+                      id="activation-owner-name"
+                      type="text"
+                      maxLength={80}
+                      value={ownerNameInput}
+                      onChange={(e) => setOwnerNameInput(e.target.value)}
+                      placeholder="যেমন: মোঃ রহিম"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 focus:border-[#137C50] bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="activation-business-name"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      ব্যবসার নাম
+                    </label>
+                    <input
+                      id="activation-business-name"
+                      type="text"
+                      maxLength={80}
+                      value={businessNameInput}
+                      onChange={(e) => setBusinessNameInput(e.target.value)}
+                      placeholder="যেমন: রহিমের দোকান"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 focus:border-[#137C50] bg-slate-50/60 focus:bg-white text-sm text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    />
+                  </div>
+                </div>
+
+                {/* 3. Optional 6-Digit Referral Code (before 20-char code) */}
+                {boundReferralCode ? (
+                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-emerald-900 font-medium">
+                      রেফার কোড যুক্ত আছে:{' '}
+                      <strong className="font-mono">{boundReferralCode}</strong>
+                    </span>
+                    <span className="text-emerald-700 font-semibold">
+                      অ্যাক্টিভ করলে বন্ধুর ৳১০০ চালু হবে
+                    </span>
+                  </div>
+                ) : (
+                  <div>
+                    <label
+                      htmlFor="activation-referral-input"
+                      className="block text-xs font-semibold text-slate-700 mb-1"
+                    >
+                      রেফার কোড (যদি থাকে — ঐচ্ছিক)
+                    </label>
+                    <input
+                      id="activation-referral-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={referralInput}
+                      onChange={(e) =>
+                        setReferralInput(e.target.value.replace(/[^0-9০-৯]/g, '').slice(0, 6))
+                      }
+                      placeholder="৬ সংখ্যার রেফার কোড (যেমন: 482915)"
+                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 focus:border-[#137C50] bg-slate-50/60 focus:bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                    />
+                  </div>
+                )}
+
+                {/* 4. 20-Character Activation Code */}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <label
@@ -333,40 +438,6 @@ export default function ActivationGate({
                   </p>
                 </div>
 
-                {/* Optional 6-Digit Referral Code */}
-                {boundReferralCode ? (
-                  <div className="rounded-xl bg-emerald-50/70 border border-emerald-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-                    <span className="text-emerald-900 font-medium">
-                      রেফার কোড যুক্ত আছে:{' '}
-                      <strong className="font-mono">{boundReferralCode}</strong>
-                    </span>
-                    <span className="text-emerald-700 font-semibold">
-                      অ্যাক্টিভ করলে বন্ধুর ৳১০০ চালু হবে
-                    </span>
-                  </div>
-                ) : (
-                  <div>
-                    <label
-                      htmlFor="activation-referral-input"
-                      className="block text-xs font-semibold text-slate-700 mb-1"
-                    >
-                      বন্ধুর ৬ সংখ্যার রেফার কোড (যদি থাকে — ঐচ্ছিক)
-                    </label>
-                    <input
-                      id="activation-referral-input"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={referralInput}
-                      onChange={(e) =>
-                        setReferralInput(e.target.value.replace(/[^0-9০-৯]/g, '').slice(0, 6))
-                      }
-                      placeholder="যেমন: 482915"
-                      className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 focus:border-[#137C50] bg-slate-50/60 focus:bg-white text-sm font-mono tracking-widest text-slate-900 placeholder:text-slate-400 outline-none transition-all"
-                    />
-                  </div>
-                )}
-
                 {errorMsg && (
                   <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-700 flex items-start gap-2.5">
                     <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -398,7 +469,7 @@ export default function ActivationGate({
                   {!isBlocked && onEnterTrial && (
                     <button
                       type="button"
-                      onClick={onEnterTrial}
+                      onClick={handleEnterTrialClick}
                       className="w-full min-h-[46px] px-5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <Clock className="w-4 h-4 text-[#137C50]" />

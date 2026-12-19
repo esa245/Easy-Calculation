@@ -13,6 +13,7 @@ import {
   MessageCircle,
   RefreshCw,
   Save,
+  Search,
   Send,
   ShieldCheck,
   Smartphone,
@@ -30,8 +31,11 @@ import {
 
 interface AdminUserItem {
   deviceId: string;
+  ownerName: string | null;
+  businessName: string | null;
   referralCode: string | null;
   referredByCode: string | null;
+  referralCount: number;
   paid: boolean;
   maskedCode: string | null;
   activatedAt: number | null;
@@ -77,6 +81,7 @@ export default function SimpleAdminPanel({
   // Clean tabs: Users (Paid/Unpaid) | Withdrawals | Contacts
   const [activeTab, setActiveTab] = useState<'users' | 'withdrawals' | 'contacts'>('users');
   const [userFilter, setUserFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [userSearch, setUserSearch] = useState('');
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [withdrawals, setWithdrawals] = useState<AdminWithdrawItem[]>([]);
@@ -145,10 +150,22 @@ export default function SimpleAdminPanel({
   const paidUsersCount = useMemo(() => users.filter((u) => u.paid).length, [users]);
   const unpaidUsersCount = useMemo(() => users.filter((u) => !u.paid).length, [users]);
   const filteredUsers = useMemo(() => {
-    if (userFilter === 'paid') return users.filter((u) => u.paid);
-    if (userFilter === 'unpaid') return users.filter((u) => !u.paid);
-    return users;
-  }, [users, userFilter]);
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (userFilter === 'paid' && !u.paid) return false;
+      if (userFilter === 'unpaid' && u.paid) return false;
+      if (!q) return true;
+      const fields = [
+        u.deviceId,
+        u.ownerName || '',
+        u.businessName || '',
+        u.referralCode || '',
+        u.referredByCode || '',
+        u.maskedCode || '',
+      ];
+      return fields.some((f) => f.toLowerCase().includes(q));
+    });
+  }, [users, userFilter, userSearch]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -449,9 +466,14 @@ export default function SimpleAdminPanel({
       {activeTab === 'users' && (
         <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              ব্যবহারকারীদের তালিকা
-            </h3>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                ব্যবহারকারীদের তালিকা
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                যারা ২০ সংখ্যার কোড অ্যাক্টিভ করেছে, শুধু তারাই পেমেন্ট ইউজার হিসেবে গণ্য হবে।
+              </p>
+            </div>
 
             <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
               <button
@@ -490,9 +512,22 @@ export default function SimpleAdminPanel({
             </div>
           </div>
 
+          <div className="relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="নাম, ব্যবসার নাম, আইডি বা রেফার কোড দিয়ে খুঁজুন..."
+              className="w-full min-h-[40px] pl-9 pr-3 py-1.5 rounded-xl border border-slate-200 focus:border-[#137C50] text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 outline-none"
+            />
+          </div>
+
           {filteredUsers.length === 0 ? (
             <div className="rounded-xl bg-slate-50 border border-slate-200/70 p-6 text-center text-xs sm:text-sm text-slate-500">
-              {userFilter === 'paid'
+              {userSearch.trim()
+                ? 'খোঁজার সাথে মিলিয়ে কোনো ব্যবহারকারী পাওয়া যায়নি।'
+                : userFilter === 'paid'
                 ? 'এখনো কেউ পেমেন্ট করে কোড অ্যাক্টিভ করেনি।'
                 : userFilter === 'unpaid'
                 ? 'পেমেন্ট ছাড়া কোনো ব্যবহারকারী নেই।'
@@ -538,9 +573,21 @@ export default function SimpleAdminPanel({
                         )}
                       </span>
 
+                      {u.ownerName && (
+                        <span className="text-xs sm:text-sm font-bold text-slate-900">
+                          {u.ownerName}
+                        </span>
+                      )}
+
+                      {u.businessName && (
+                        <span className="text-[11px] font-semibold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                          {u.businessName}
+                        </span>
+                      )}
+
                       {u.referralCode && (
                         <span className="text-[11px] font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                          রেফার: {u.referralCode}
+                          রেফার কোড: {u.referralCode}
                         </span>
                       )}
 
@@ -551,18 +598,29 @@ export default function SimpleAdminPanel({
                       )}
                     </div>
 
-                    <p className="text-xs text-slate-600 font-mono truncate">
+                    <p className="text-[11px] text-slate-500 font-mono truncate">
                       আইডি: {u.deviceId}
                       {u.maskedCode ? ` · কোড: ${u.maskedCode}` : ''}
                     </p>
                   </div>
 
-                  <div className="text-[11px] text-slate-500 sm:text-right shrink-0">
-                    {u.paid && u.activatedAt ? (
-                      <p>অ্যাক্টিভ: {new Date(u.activatedAt).toLocaleDateString('bn-BD')}</p>
-                    ) : u.trialExpiresAt ? (
-                      <p>ট্রায়াল শেষ: {new Date(u.trialExpiresAt).toLocaleDateString('bn-BD')}</p>
-                    ) : null}
+                  <div className="flex items-center sm:flex-col sm:items-end justify-between gap-1 shrink-0">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#137C50] bg-[#E7F6EE] px-3 py-1 rounded-full tabular-nums">
+                      <Users className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        রেফার: {formatNumber(u.referralCount ?? 0, useBengaliDigits, 0)} জন
+                      </span>
+                    </span>
+
+                    <div className="text-[11px] text-slate-500">
+                      {u.paid && u.activatedAt ? (
+                        <span>অ্যাক্টিভ: {new Date(u.activatedAt).toLocaleDateString('bn-BD')}</span>
+                      ) : u.trialExpiresAt ? (
+                        <span>
+                          ট্রায়াল শেষ: {new Date(u.trialExpiresAt).toLocaleDateString('bn-BD')}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               ))}

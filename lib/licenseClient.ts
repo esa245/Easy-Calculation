@@ -422,7 +422,8 @@ export interface ActivateAttemptResult {
 
 export async function submitActivationCode(
   rawCode: string,
-  optionalReferralCode?: string
+  optionalReferralCode?: string,
+  profile?: { ownerName?: string; businessName?: string }
 ): Promise<ActivateAttemptResult> {
   const current = loadLicenseSnapshot();
   const compactLen = rawCode.replace(/[^a-z0-9]/gi, '').length;
@@ -449,6 +450,8 @@ export async function submitActivationCode(
         deviceLabel,
         trialStartedAt: current.trialStartedAt,
         referredByCode: pendingRef,
+        ownerName: profile?.ownerName?.trim() || undefined,
+        businessName: profile?.businessName?.trim() || undefined,
       }),
       cache: 'no-store',
     });
@@ -672,6 +675,51 @@ export async function submitWithdrawRequest(params: {
       ok: false,
       message: 'টাকা উত্তোলনের অনুরোধ পাঠাতে ইন্টারনেট সংযোগ প্রয়োজন।',
     };
+  }
+}
+
+export async function syncUserBasicProfileToServer(payload: {
+  ownerName?: string;
+  businessName?: string;
+  referredByCode?: string;
+}): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const current = loadLicenseSnapshot();
+  const deviceId = getOrCreateDeviceId();
+  if (!deviceId) return false;
+
+  const ownerName = payload.ownerName?.trim() || '';
+  const businessName = payload.businessName?.trim() || '';
+  const referredByCode = payload.referredByCode?.trim() || getSavedPendingReferralCode() || '';
+
+  try {
+    const res = await fetch('/api/license/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        deviceId,
+        trialStartedAt: current.trialStartedAt,
+        referredByCode: referredByCode || undefined,
+        ownerName: ownerName || undefined,
+        businessName: businessName || undefined,
+      }),
+      cache: 'no-store',
+    });
+    if (!res.ok) return false;
+    const data = (await res.json().catch(() => ({}))) as {
+      referral?: ClientReferralSummary;
+      contactSettings?: ContactLinksState;
+    };
+    saveLicenseState({
+      ...current,
+      contactSettings: data.contactSettings
+        ? normalizeContactLinks(data.contactSettings)
+        : current.contactSettings,
+      referral: data.referral ? normalizeReferralSummary(data.referral) : current.referral,
+    });
+    return true;
+  } catch {
+    return false;
   }
 }
 

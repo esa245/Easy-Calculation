@@ -11,6 +11,8 @@ export async function POST(req: NextRequest) {
       deviceLabel?: unknown;
       trialStartedAt?: unknown;
       referredByCode?: unknown;
+      ownerName?: unknown;
+      businessName?: unknown;
     };
 
     const deviceId = sanitizeDeviceId(body.deviceId);
@@ -33,6 +35,8 @@ export async function POST(req: NextRequest) {
       deviceLabel,
       clientTrialStartedAt: body.trialStartedAt,
       referredByCode: body.referredByCode,
+      ownerName: body.ownerName,
+      businessName: body.businessName,
     });
 
     if (!result.ok) {

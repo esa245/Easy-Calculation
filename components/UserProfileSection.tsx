@@ -470,7 +470,7 @@ export default function UserProfileSection({
 
       {autoLoginBlockedTip && !errorMsg && (
         <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-          স্বয়ংক্রিয় অটো লগইনের জন্য Firebase Console (<strong>payment-c5701</strong>) &gt; Authentication &gt; Sign-in method থেকে <strong>Anonymous</strong> চালু করুন, অথবা নিচে ইমেইল/Google দিয়ে লগইন করুন (লগইন স্থায়ীভাবে সেভ থাকবে)।
+          স্বয়ংক্রিয় অটো লগইনের জন্য Firebase Console (<strong>udsob-ccff9</strong>) &gt; Authentication &gt; Sign-in method থেকে <strong>Anonymous</strong> চালু করুন, অথবা নিচে ইমেইল/Google দিয়ে লগইন করুন (লগইন স্থায়ীভাবে সেভ থাকবে)।
         </div>
       )}
 

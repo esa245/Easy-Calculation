@@ -93,6 +93,12 @@ export interface AdminCredential {
   createdAt: number;
 }
 
+export interface UserBasicProfile {
+  ownerName: string;
+  businessName: string;
+  updatedAt: number;
+}
+
 interface LicenseStoreData {
   claims: Record<string, CodeClaimRecord>; // keyed by canonical code
   trials: Record<string, TrialRecord>; // keyed by deviceId
@@ -102,6 +108,7 @@ interface LicenseStoreData {
   withdrawals: WithdrawRequest[];
   contactSettings: ContactSettings;
   adminCredential: AdminCredential | null;
+  userProfiles: Record<string, UserBasicProfile>; // ONLY name & business name (no expense/ledger data)
 }
 
 export interface ReferralSummary {
@@ -181,53 +188,135 @@ function normalizeContactSettings(raw: unknown): ContactSettings {
   };
 }
 
+const DEFAULT_FIREBASE_RTDB_URL = 'https://udsob-ccff9-default-rtdb.firebaseio.com';
+
+function sanitizeProfileField(raw: unknown, maxLen = 80): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().slice(0, maxLen);
+}
+
+function normalizeFirebaseRtdbBaseUrl(rawValue: string | undefined): string | null {
+  const trimmed = (rawValue || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname.endsWith('.firebaseio.com') ||
+        parsed.hostname.endsWith('.firebasedatabase.app'))
+    ) {
+      return parsed.toString().replace(/\/+$/, '');
+    }
+  } catch {
+    // Handle cases where a full firebaseConfig snippet was pasted into the env var
+  }
+  const match = trimmed.match(
+    /https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:firebaseio\.com|firebasedatabase\.app)/i
+  );
+  if (match) {
+    return match[0].replace(/\/+$/, '');
+  }
+  return null;
+}
+
+function getFirebaseDatabaseAuthToken(): string | null {
+  const rawToken = (process.env.FIREBASE_DATABASE_AUTH || '').trim();
+  if (!rawToken) return null;
+  // Ignore accidentally pasted JS config snippets or whitespace-containing text
+  if (/\s|firebaseConfig|[{}]/i.test(rawToken)) return null;
+  return rawToken;
+}
+
+function getFirebaseRtdbEndpoint(): string | null {
+  const base =
+    normalizeFirebaseRtdbBaseUrl(process.env.FIREBASE_DATABASE_URL) ||
+    normalizeFirebaseRtdbBaseUrl(DEFAULT_FIREBASE_RTDB_URL);
+  if (!base) return null;
+  const authToken = getFirebaseDatabaseAuthToken();
+  const qs = authToken ? `?auth=${encodeURIComponent(authToken)}` : '';
+  return `${base}/sohojHisabStore.json${qs}`;
+}
+
+function normalizeStoreData(parsed: Partial<LicenseStoreData> | null | undefined): LicenseStoreData {
+  const data = parsed && typeof parsed === 'object' ? parsed : {};
+  return {
+    claims: data.claims && typeof data.claims === 'object' ? data.claims : {},
+    trials: data.trials && typeof data.trials === 'object' ? data.trials : {},
+    referrals: data.referrals && typeof data.referrals === 'object' ? data.referrals : {},
+    referralCodeIndex:
+      data.referralCodeIndex && typeof data.referralCodeIndex === 'object'
+        ? data.referralCodeIndex
+        : {},
+    rewardedCodes:
+      data.rewardedCodes && typeof data.rewardedCodes === 'object' ? data.rewardedCodes : {},
+    withdrawals: Array.isArray(data.withdrawals) ? data.withdrawals : [],
+    contactSettings: normalizeContactSettings(data.contactSettings),
+    adminCredential:
+      data.adminCredential &&
+      typeof data.adminCredential === 'object' &&
+      typeof data.adminCredential.salt === 'string' &&
+      typeof data.adminCredential.hash === 'string'
+        ? data.adminCredential
+        : null,
+    userProfiles:
+      data.userProfiles && typeof data.userProfiles === 'object' ? data.userProfiles : {},
+  };
+}
+
 async function readStore(): Promise<LicenseStoreData> {
+  const rtdbUrl = getFirebaseRtdbEndpoint();
+  if (rtdbUrl) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(rtdbUrl, { cache: 'no-store', signal: controller.signal });
+      clearTimeout(timeoutId);
+      if (res.ok) {
+        const remote = (await res.json()) as Partial<LicenseStoreData> | null;
+        if (remote && typeof remote === 'object') {
+          return normalizeStoreData(remote);
+        }
+      }
+    } catch {
+      // Fallback gracefully to local store when RTDB is unreachable or deactivated
+    }
+  }
+
   const paths = [getStorePath(), getFallbackStorePath()];
   for (const filePath of paths) {
     try {
       const raw = await fs.readFile(filePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<LicenseStoreData>;
-      return {
-        claims: parsed.claims && typeof parsed.claims === 'object' ? parsed.claims : {},
-        trials: parsed.trials && typeof parsed.trials === 'object' ? parsed.trials : {},
-        referrals:
-          parsed.referrals && typeof parsed.referrals === 'object' ? parsed.referrals : {},
-        referralCodeIndex:
-          parsed.referralCodeIndex && typeof parsed.referralCodeIndex === 'object'
-            ? parsed.referralCodeIndex
-            : {},
-        rewardedCodes:
-          parsed.rewardedCodes && typeof parsed.rewardedCodes === 'object'
-            ? parsed.rewardedCodes
-            : {},
-        withdrawals: Array.isArray(parsed.withdrawals) ? parsed.withdrawals : [],
-        contactSettings: normalizeContactSettings(parsed.contactSettings),
-        adminCredential:
-          parsed.adminCredential &&
-          typeof parsed.adminCredential === 'object' &&
-          typeof parsed.adminCredential.salt === 'string' &&
-          typeof parsed.adminCredential.hash === 'string'
-            ? parsed.adminCredential
-            : null,
-      };
+      return normalizeStoreData(parsed);
     } catch {
       // try next path
     }
   }
-  return {
-    claims: {},
-    trials: {},
-    referrals: {},
-    referralCodeIndex: {},
-    rewardedCodes: {},
-    withdrawals: [],
-    contactSettings: { ...DEFAULT_CONTACT_SETTINGS },
-    adminCredential: null,
-  };
+  return normalizeStoreData(null);
 }
 
 async function writeStore(data: LicenseStoreData): Promise<void> {
-  const serialized = JSON.stringify(data, null, 2);
+  const clean = normalizeStoreData(data);
+  const serialized = JSON.stringify(clean, null, 2);
+
+  // Best-effort sync to Firebase Realtime Database (no user expense/ledger data included)
+  const rtdbUrl = getFirebaseRtdbEndpoint();
+  if (rtdbUrl) {
+    try {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3500);
+      await fetch(rtdbUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: serialized,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+    } catch {
+      // Keep local backup authoritative if RTDB is unavailable or deactivated
+    }
+  }
+
   const primary = getStorePath();
   try {
     await fs.mkdir(path.dirname(primary), { recursive: true });
@@ -429,6 +518,8 @@ export async function getOrInitDeviceStatus(params: {
   deviceId: string;
   clientTrialStartedAt?: unknown;
   referredByCode?: unknown;
+  ownerName?: unknown;
+  businessName?: unknown;
 }): Promise<LicenseStatusResponse> {
   return runSerialized(async () => {
     const store = await readStore();
@@ -461,6 +552,26 @@ export async function getOrInitDeviceStatus(params: {
     const sanitizedRefCode = sanitizeReferralCode(params.referredByCode);
     const { profile, dirty: refDirty } = ensureReferralProfile(store, deviceId, now, sanitizedRefCode);
     if (refDirty) dirty = true;
+
+    const cleanOwner = sanitizeProfileField(params.ownerName, 80);
+    const cleanBusiness = sanitizeProfileField(params.businessName, 80);
+    if (cleanOwner || cleanBusiness) {
+      const existingProfile = store.userProfiles[deviceId];
+      const nextOwner = cleanOwner || existingProfile?.ownerName || '';
+      const nextBusiness = cleanBusiness || existingProfile?.businessName || '';
+      if (
+        !existingProfile ||
+        existingProfile.ownerName !== nextOwner ||
+        existingProfile.businessName !== nextBusiness
+      ) {
+        store.userProfiles[deviceId] = {
+          ownerName: nextOwner,
+          businessName: nextBusiness,
+          updatedAt: now,
+        };
+        dirty = true;
+      }
+    }
 
     if (dirty) {
       await writeStore(store);
@@ -522,6 +633,8 @@ export async function activateLicenseCode(params: {
   deviceLabel?: string;
   clientTrialStartedAt?: unknown;
   referredByCode?: unknown;
+  ownerName?: unknown;
+  businessName?: unknown;
 }): Promise<ActivateCodeResult> {
   return runSerialized(async () => {
     const compact = normalizeCompactCode(params.rawCode);
@@ -573,6 +686,17 @@ export async function activateLicenseCode(params: {
 
     const sanitizedRefCode = sanitizeReferralCode(params.referredByCode);
     const { profile } = ensureReferralProfile(store, deviceId, now, sanitizedRefCode);
+
+    const cleanOwner = sanitizeProfileField(params.ownerName, 80);
+    const cleanBusiness = sanitizeProfileField(params.businessName, 80);
+    if (cleanOwner || cleanBusiness) {
+      const existingProfile = store.userProfiles[deviceId];
+      store.userProfiles[deviceId] = {
+        ownerName: cleanOwner || existingProfile?.ownerName || '',
+        businessName: cleanBusiness || existingProfile?.businessName || '',
+        updatedAt: now,
+      };
+    }
 
     const alreadyActivatedOnThisDevice = Boolean(
       existingClaim && existingClaim.deviceId === deviceId
@@ -994,8 +1118,11 @@ export interface AdminReferrerRow {
 
 export interface AdminUserRow {
   deviceId: string;
+  ownerName: string | null;
+  businessName: string | null;
   referralCode: string | null;
   referredByCode: string | null;
+  referralCount: number;
   paid: boolean;
   maskedCode: string | null;
   activatedAt: number | null;
@@ -1090,10 +1217,15 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
 
   referrers.sort((a, b) => b.paidCount - a.paidCount || b.joinedCount - a.joinedCount);
 
-  // Build unified users list (Paid vs Unpaid)
+  // Build unified users list (Paid = active valid 20-character code, Unpaid = trial/no active code)
   const claimByDevice = new Map<string, CodeClaimRecord>();
   for (const claim of Object.values(store.claims)) {
-    if (claim && claim.deviceId) {
+    if (
+      claim &&
+      claim.deviceId &&
+      normalizeCompactCode(claim.code).length === 20 &&
+      resolveCanonicalCode(claim.code)
+    ) {
       claimByDevice.set(claim.deviceId, claim);
     }
   }
@@ -1101,6 +1233,7 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
   const allDeviceIds = new Set<string>([
     ...Object.keys(store.trials),
     ...Object.keys(store.referrals),
+    ...Object.keys(store.userProfiles),
     ...Array.from(claimByDevice.keys()),
   ]);
 
@@ -1109,12 +1242,17 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
     const claim = claimByDevice.get(deviceId) ?? null;
     const trial = store.trials[deviceId] ?? null;
     const ref = store.referrals[deviceId] ?? null;
+    const basicProfile = store.userProfiles[deviceId] ?? null;
     const trialExpired = trial ? now >= trial.expiresAt : false;
+    const referralCount = ref ? (refStatsMap.get(ref.code)?.joined ?? 0) : 0;
 
     users.push({
       deviceId,
+      ownerName: basicProfile?.ownerName || null,
+      businessName: basicProfile?.businessName || null,
       referralCode: ref ? ref.code : null,
       referredByCode: ref ? ref.referredByCode : null,
+      referralCount,
       paid: Boolean(claim),
       maskedCode: claim ? maskLicenseCode(claim.code) : null,
       activatedAt: claim ? claim.activatedAt : null,
@@ -1128,6 +1266,7 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
   users.sort(
     (a, b) =>
       Number(b.paid) - Number(a.paid) ||
+      b.referralCount - a.referralCount ||
       (b.activatedAt ?? b.trialStartedAt ?? 0) - (a.activatedAt ?? a.trialStartedAt ?? 0)
   );
 
@@ -1229,3 +1368,4 @@ export async function updateContactSettingsByAdmin(params: {
     };
   });
 }
+
